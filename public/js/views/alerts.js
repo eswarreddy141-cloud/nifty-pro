@@ -110,6 +110,7 @@ export async function renderAlertsView(container, ctx) {
         apiFetch("/api/alerts"),
         apiFetch("/api/alerts/history?limit=40")
       ]);
+      if (!ctx.isActive()) return;
       const rules = rData.rules || [];
       const rBody = container.querySelector("#alRulesBody");
       rBody.innerHTML = rules.length ? rules.map((r) => `
@@ -160,6 +161,7 @@ export async function renderAlertsView(container, ctx) {
   async function loadSettings() {
     try {
       const data = await apiFetch("/api/settings");
+      if (!ctx.isActive()) return;
       const s = data.settings || {};
       const form = container.querySelector("#alSettingsForm");
       ["default_allocation", "max_open_paper_trades", "max_live_order_value", "max_daily_live_orders", "alert_cooldown_minutes", "default_paper_fee_bps", "telegram_chat_id", "webhook_url"].forEach((k) => {

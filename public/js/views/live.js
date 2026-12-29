@@ -110,6 +110,7 @@ export async function renderLiveView(container, ctx, params = {}) {
 
     try {
       status = await apiFetch("/api/live/status");
+      if (!ctx.isActive()) return;
       const banner = container.querySelector("#lvBanner");
       if (status.canExecuteLive) {
         banner.className = "banner banner-danger";
@@ -128,6 +129,7 @@ export async function renderLiveView(container, ctx, params = {}) {
       container.querySelector("#lsMaxLoss").textContent = fmtInr(status.limits?.maxDailyLoss);
 
       const orders = await apiFetch("/api/live/orders");
+      if (!ctx.isActive()) return;
       const body = container.querySelector("#lvAuditBody");
       const rows = orders.auditLog || [];
       body.innerHTML = rows.length ? rows.map((o) => `

@@ -76,6 +76,7 @@ export async function renderScannerView(container, ctx) {
     body.innerHTML = `<tr><td colspan="11" class="center text-muted">Scanning ${esc(group)} (${esc(timeframe)})...</td></tr>`;
     try {
       const data = await apiFetch(`/api/scanner?group=${group}&timeframe=${timeframe}`);
+      if (!ctx.isActive()) return;
       body.innerHTML = (data.results || []).map((r) => {
         if (!r.connected) {
           return `<tr><td><b>${esc(r.market)}</b></td><td>${esc(r.assetClass)}</td><td colspan="9" class="text-muted">${esc(r.error || "Unavailable")}</td></tr>`;
@@ -110,6 +111,7 @@ export async function renderScannerView(container, ctx) {
     const wrap = container.querySelector("#wlChips");
     try {
       const data = await apiFetch("/api/watchlist");
+      if (!ctx.isActive()) return;
       const items = data.items || [];
       wrap.innerHTML = items.length
         ? items.map((w) => `

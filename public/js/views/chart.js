@@ -154,12 +154,14 @@ export async function renderChartView(container, ctx, params = {}) {
   }
 
   async function loadChart() {
+    if (!ctx.isActive()) return;
     ctx.setActiveMarket(selectedMarket);
     setText("chConnBadge", "Loading...");
     try {
       const data = await apiFetch(
         `/api/indicators?market=${encodeURIComponent(selectedMarket)}&timeframe=${selectedTf}&series=true&source=${sourcePref}`
       );
+      if (!ctx.isActive()) return;
       lastData = data;
 
       setText("chTitle", `${data.market} — ${data.name}`);
@@ -229,10 +231,14 @@ export async function renderChartView(container, ctx, params = {}) {
 
       redrawCharts();
     } catch (err) {
+      if (!ctx.isActive()) return;
       const conn = container.querySelector("#chConnBadge");
-      conn.textContent = "● ERROR";
-      conn.className = "badge badge-red";
-      container.querySelector("#mainChart").innerHTML = `<div class="empty-state">${esc(err.message)}</div>`;
+      if (conn) {
+        conn.textContent = "● ERROR";
+        conn.className = "badge badge-red";
+      }
+      const mc = container.querySelector("#mainChart");
+      if (mc) mc.innerHTML = `<div class="empty-state">${esc(err.message)}</div>`;
       showToast(err.message, "error");
     }
   }
@@ -299,7 +305,10 @@ export async function renderChartView(container, ctx, params = {}) {
     });
   });
 
-  await loadChart();
-  const timer = setInterval(loadChart, 60_000);
+  loadChart();
+  const timer = setInterval(() => {
+    if (!ctx.isActive()) return clearInterval(timer);
+    loadChart();
+  }, 60_000);
   return { cleanup: () => clearInterval(timer) };
 }

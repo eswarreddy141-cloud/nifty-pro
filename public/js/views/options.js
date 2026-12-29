@@ -74,6 +74,7 @@ export async function renderOptionsView(container, ctx, params = {}) {
       const qs = new URLSearchParams({ market, window: String(windowSize) });
       if (expiry) qs.set("expiry", expiry);
       const data = await apiFetch(`/api/option-chain?${qs.toString()}`);
+      if (!ctx.isActive()) return;
 
       // Populate expiry dropdown
       const expSel = container.querySelector("#ocExpiry");
@@ -211,5 +212,5 @@ export async function renderOptionsView(container, ctx, params = {}) {
   });
   container.querySelector("#ocRefreshBtn").addEventListener("click", loadChain);
 
-  await loadChain();
+  loadChain();
 }

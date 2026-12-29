@@ -27,6 +27,7 @@ const state = {
   view: "dashboard",
   activeMarket: "NIFTY50",
   markets: [],
+  navToken: 0,
   cleanup: null
 };
 
@@ -130,6 +131,8 @@ const ctx = {
 
 async function navigate(viewName, params = {}) {
   const target = VIEWS[viewName] ? viewName : "dashboard";
+  const myToken = ++state.navToken;
+
   if (typeof state.cleanup === "function") {
     try { state.cleanup(); } catch { /* ignore */ }
     state.cleanup = null;
@@ -148,11 +151,32 @@ async function navigate(viewName, params = {}) {
   const qs = params.market ? `?market=${encodeURIComponent(params.market)}` : "";
   history.replaceState(null, "", `#/${target}${qs}`);
 
+  // Give EVERY navigation its own isolated container so stale async callbacks
+  // from a previous view can never mutate or crash the current view's DOM.
+  appView.innerHTML = "";
+  const mountEl = document.createElement("div");
+  mountEl.className = "view-mount";
+  appView.appendChild(mountEl);
+
+  const viewCtx = {
+    ...ctx,
+    get markets() { return state.markets; },
+    get activeMarket() { return state.activeMarket; },
+    isActive: () => myToken === state.navToken && mountEl.isConnected
+  };
+
   try {
-    const res = await VIEWS[target](appView, ctx, params);
-    if (res && typeof res.cleanup === "function") state.cleanup = res.cleanup;
+    const res = await VIEWS[target](mountEl, viewCtx, params);
+    if (res && typeof res.cleanup === "function") {
+      if (myToken === state.navToken) {
+        state.cleanup = res.cleanup;
+      } else {
+        try { res.cleanup(); } catch { /* ignore */ }
+      }
+    }
   } catch (err) {
-    appView.innerHTML = `<div class="card"><div class="empty-state">View error: ${err.message}</div></div>`;
+    if (myToken !== state.navToken) return;
+    mountEl.innerHTML = `<div class="card"><div class="empty-state">View error: ${String(err?.message || err)}</div></div>`;
   }
 }
 

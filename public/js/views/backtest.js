@@ -71,6 +71,7 @@ export async function renderBacktestView(container, ctx) {
     const body = container.querySelector("#btSavedBody");
     try {
       const data = await apiFetch("/api/backtests");
+      if (!ctx.isActive()) return;
       const runs = data.runs || [];
       body.innerHTML = runs.length ? runs.map((r) => `
         <tr>

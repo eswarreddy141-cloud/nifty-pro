@@ -40,6 +40,7 @@ export async function renderPaperView(container, ctx) {
   async function refreshAccount() {
     try {
       const data = await apiFetch("/api/paper-account");
+      if (!ctx.isActive()) return null;
       const a = data.account || {};
       const s = data.summary || {};
       container.querySelector("#ppEquity").textContent = fmtInr(s.equity);
@@ -64,6 +65,7 @@ export async function renderPaperView(container, ctx) {
   async function renderPositionsTab() {
     const host = container.querySelector("#ppTabContent");
     const acc = await refreshAccount();
+    if (!ctx.isActive() || !host) return;
     const open = acc?.openTrades || [];
 
     host.innerHTML = `
@@ -210,6 +212,7 @@ export async function renderPaperView(container, ctx) {
     host.innerHTML = `<div class="card"><div class="empty-state">Loading trade journal...</div></div>`;
     try {
       const data = await apiFetch("/api/paper-trades?status=CLOSED&limit=100");
+      if (!ctx.isActive()) return;
       const rows = data.trades || [];
       host.innerHTML = `
         <div class="card" style="padding:0;overflow:hidden">
@@ -286,6 +289,7 @@ export async function renderPaperView(container, ctx) {
     host.innerHTML = `<div class="card"><div class="empty-state">Computing analytics...</div></div>`;
     try {
       const data = await apiFetch("/api/paper-analytics");
+      if (!ctx.isActive()) return;
       const m = data.metrics || {};
       host.innerHTML = `
         <div class="grid grid-4 mb-12">

@@ -127,3 +127,15 @@ export function signalBadgeClass(signal) {
   if (s.includes("BUY PE") || s.startsWith("SELL ")) return "badge-red";
   return "badge-amber";
 }
+
+export function setElText(root, selector, value) {
+  const el = root?.querySelector?.(selector);
+  if (el) el.textContent = value;
+  return el;
+}
+
+export function setElHtml(root, selector, html) {
+  const el = root?.querySelector?.(selector);
+  if (el) el.innerHTML = html;
+  return el;
+}
