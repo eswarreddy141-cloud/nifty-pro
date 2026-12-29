@@ -1,0 +1,29 @@
+name = "nifty-smart-pro"
+main = "src/index.js"
+compatibility_date = "2025-01-01"
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = ["/api/*", "/health", "/bitcoin"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "nifty-smart-pro-db"
+database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+
+[triggers]
+crons = ["*/5 * * * *"]
+
+[vars]
+APP_NAME = "NIFTY SMART PRO"
+LIVE_TRADING_ENABLED = "false"
+DEFAULT_PAPER_CAPITAL = "100000"
+
+# Configure sensitive secrets with Wrangler CLI (never commit them here):
+#   wrangler secret put UPSTOX_ACCESS_TOKEN
+#   wrangler secret put PAPER_ADMIN_KEY
+#   wrangler secret put TELEGRAM_BOT_TOKEN
+#   wrangler secret put TELEGRAM_CHAT_ID
+#   wrangler secret put ALERT_WEBHOOK_URL

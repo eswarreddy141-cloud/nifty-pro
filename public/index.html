@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#060a12">
+  <title>NIFTY SMART PRO v2.0 | Multi-Market Trading Terminal</title>
+  <link rel="stylesheet" href="/css/styles.css">
+  <!-- Optional TradingView Lightweight Charts CDN (gracefully falls back to built-in Canvas renderer) -->
+  <script src="https://unpkg.com/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js" defer></script>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Sidebar -->
+    <aside class="sidebar" id="sidebar">
+      <div class="brand">
+        <div class="brand-logo">NP</div>
+        <div>
+          <div class="brand-title">NIFTY SMART PRO</div>
+          <div class="brand-sub">v2.0 Trading Terminal</div>
+        </div>
+      </div>
+
+      <ul class="nav-list" id="navList">
+        <li class="nav-section">Markets</li>
+        <li class="nav-item active" data-view="dashboard">
+          <span class="nav-icon">◈</span> Overview
+        </li>
+        <li class="nav-item" data-view="chart">
+          <span class="nav-icon">📈</span> Chart &amp; Signals
+        </li>
+        <li class="nav-item" data-view="options">
+          <span class="nav-icon">⛓</span> Option Chain
+        </li>
+        <li class="nav-item" data-view="scanner">
+          <span class="nav-icon">⌖</span> MTF Scanner
+        </li>
+
+        <li class="nav-section">Trading</li>
+        <li class="nav-item" data-view="paper">
+          <span class="nav-icon">▤</span> Paper Trading
+        </li>
+        <li class="nav-item" data-view="backtest">
+          <span class="nav-icon">◷</span> Backtester
+        </li>
+        <li class="nav-item" data-view="live">
+          <span class="nav-icon">⚡</span> Live Execution
+        </li>
+
+        <li class="nav-section">System</li>
+        <li class="nav-item" data-view="alerts">
+          <span class="nav-icon">🔔</span> Alerts &amp; Settings
+        </li>
+      </ul>
+
+      <div class="sidebar-footer">
+        <div id="marketStatusBadge" class="badge badge-muted">● Checking NSE...</div>
+        <div class="mt-12" style="color:var(--text-dim)">
+          Paper &amp; Educational Default<br>
+          Live Orders Dual-Locked
+        </div>
+      </div>
+    </aside>
+
+    <div class="sidebar-overlay" id="sidebarOverlay"></div>
+
+    <!-- Main Area -->
+    <div class="main-area">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="menu-btn" id="menuBtn" aria-label="Menu">☰</button>
+          <div class="ticker-tape" id="tickerTape">
+            <div class="ticker-chip" data-market="NIFTY50">
+              <span class="sym">NIFTY</span>
+              <span class="val" id="tick-NIFTY50">—</span>
+            </div>
+            <div class="ticker-chip" data-market="BANKNIFTY">
+              <span class="sym">BANKNIFTY</span>
+              <span class="val" id="tick-BANKNIFTY">—</span>
+            </div>
+            <div class="ticker-chip" data-market="BTCINR">
+              <span class="sym">BTC</span>
+              <span class="val" id="tick-BTCINR">—</span>
+            </div>
+            <div class="ticker-chip" data-market="ETHINR">
+              <span class="sym">ETH</span>
+              <span class="val" id="tick-ETHINR">—</span>
+            </div>
+            <div class="ticker-chip" data-market="SOLINR">
+              <span class="sym">SOL</span>
+              <span class="val" id="tick-SOLINR">—</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="topbar-right">
+          <button class="btn btn-sm btn-ghost" id="authBtn">🔒 Unlock Admin</button>
+        </div>
+      </header>
+
+      <main class="content" id="appView">
+        <div class="empty-state">Initializing NIFTY SMART PRO v2.0...</div>
+      </main>
+    </div>
+  </div>
+
+  <!-- Generic Modal -->
+  <div class="modal-backdrop" id="modalBackdrop">
+    <div class="modal">
+      <div class="modal-header">
+        <h3 class="modal-title" id="modalTitle">Modal</h3>
+        <button class="btn btn-sm btn-ghost" id="modalCloseBtn">✕</button>
+      </div>
+      <div id="modalBody"></div>
+    </div>
+  </div>
+
+  <!-- Toast Stack -->
+  <div class="toast-stack" id="toastStack"></div>
+
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>
