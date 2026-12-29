@@ -2,8 +2,11 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="theme-color" content="#060a12">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="mobile-web-app-capable" content="yes">
   <title>NIFTY SMART PRO v2.0 | Multi-Market Trading Terminal</title>
   <link rel="stylesheet" href="/css/styles.css">
   <!-- Optional TradingView Lightweight Charts CDN (gracefully falls back to built-in Canvas renderer) -->
@@ -103,6 +106,25 @@
       </main>
     </div>
   </div>
+
+  <!-- Mobile Bottom Navigation (visible <= 820px) -->
+  <nav class="mobile-nav" id="mobileNav" aria-label="Mobile Navigation">
+    <button class="mobile-nav-item active" data-view="dashboard">
+      <span class="m-icon">◈</span><span>Signals</span>
+    </button>
+    <button class="mobile-nav-item" data-view="chart">
+      <span class="m-icon">📈</span><span>Chart</span>
+    </button>
+    <button class="mobile-nav-item" data-view="options">
+      <span class="m-icon">⛓</span><span>Options</span>
+    </button>
+    <button class="mobile-nav-item" data-view="paper">
+      <span class="m-icon">▤</span><span>Paper</span>
+    </button>
+    <button class="mobile-nav-item" data-view="more" id="mobileMoreBtn">
+      <span class="m-icon">☰</span><span>More</span>
+    </button>
+  </nav>
 
   <!-- Generic Modal -->
   <div class="modal-backdrop" id="modalBackdrop">

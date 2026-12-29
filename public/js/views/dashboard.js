@@ -57,10 +57,10 @@ export async function renderDashboard(container, ctx, params = {}) {
             <div class="sd-market-name" id="sdMarketName">NIFTY 50</div>
             <div class="sd-price" id="sdPrice">Loading...</div>
           </div>
-          <div style="text-align:right">
+          <div class="sd-market-meta">
             <div class="text-muted" style="font-size:12px" id="sdTfLabel">Timeframe: 5 Minutes</div>
             <div class="text-muted" style="font-size:12px;margin-top:4px" id="sdCandleTime">Waiting for market data...</div>
-            <div class="btn-group" style="justify-content:flex-end;margin-top:10px">
+            <div class="btn-group sd-market-actions" style="margin-top:10px">
               <button class="btn btn-sm btn-ghost" id="sdOpenChartBtn">📈 Full Chart</button>
               <button class="btn btn-sm btn-ghost" id="sdOpenChainBtn">⛓ Option Chain</button>
             </div>

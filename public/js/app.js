@@ -147,6 +147,15 @@ async function navigate(viewName, params = {}) {
     item.classList.toggle("active", item.dataset.view === target);
   });
 
+  document.querySelectorAll("#mobileNav .mobile-nav-item").forEach((item) => {
+    if (item.dataset.view === "more") {
+      const moreViews = ["scanner", "backtest", "live", "alerts"];
+      item.classList.toggle("active", moreViews.includes(target));
+    } else {
+      item.classList.toggle("active", item.dataset.view === target);
+    }
+  });
+
   // Update URL hash without reload
   const qs = params.market ? `?market=${encodeURIComponent(params.market)}` : "";
   history.replaceState(null, "", `#/${target}${qs}`);
@@ -217,6 +226,17 @@ async function bootstrap() {
 
   document.querySelectorAll("#navList .nav-item").forEach((item) => {
     item.addEventListener("click", () => navigate(item.dataset.view));
+  });
+
+  document.querySelectorAll("#mobileNav .mobile-nav-item").forEach((item) => {
+    item.addEventListener("click", () => {
+      if (item.dataset.view === "more") {
+        sidebar.classList.toggle("open");
+        sidebarOverlay.classList.toggle("open");
+      } else {
+        navigate(item.dataset.view);
+      }
+    });
   });
 
   document.querySelectorAll("#tickerTape .ticker-chip").forEach((chip) => {
