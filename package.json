@@ -6,6 +6,7 @@
   "description": "NIFTY SMART PRO - Full-stack Cloudflare Workers & D1 trading signal, option chain, backtesting, paper trading, and guarded Upstox execution terminal.",
   "scripts": {
     "dev": "wrangler dev",
+    "dev:node": "node scripts/local-server.mjs",
     "deploy": "wrangler deploy",
     "db:init:local": "wrangler d1 execute nifty-smart-pro-db --local --file=./schema.sql",
     "db:init:remote": "wrangler d1 execute nifty-smart-pro-db --remote --file=./schema.sql",
