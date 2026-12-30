@@ -2,7 +2,7 @@
 // Options Routes: Contracts, Auto-Option, LTP, Full Option Chain
 // ============================================================
 
-import { json, apiError, formatDateIST, roundTo } from "../lib/http.js";
+import { json, apiError, formatDateIST, roundTo, matchCache, putCache } from "../lib/http.js";
 import { resolveMarket } from "../config/markets.js";
 import {
   getUpstoxLtp,
@@ -20,11 +20,14 @@ export async function handleOptionRoutes(request, env, url) {
     const market = resolveMarket(searchParams.get("market") || "NIFTY50");
     const instrumentKey = market?.instrumentKey || "NSE_INDEX|Nifty 50";
     const expiry = searchParams.get("expiry") || null;
+    const cacheKey = `${url.origin}/api/option-contracts?m=${market?.id || "NIFTY50"}&e=${expiry || "all"}`;
+    const cached = await matchCache(cacheKey);
+    if (cached) return cached;
 
     try {
       const contracts = await getUpstoxOptionContracts(env, instrumentKey, expiry);
       const expiries = [...new Set(contracts.map((c) => c.expiry).filter(Boolean))].sort();
-      return json({
+      const res = json({
         connected: true,
         statusCode: 200,
         market: market?.id || "NIFTY50",
@@ -32,9 +35,13 @@ export async function handleOptionRoutes(request, env, url) {
         expiries,
         count: contracts.length,
         contracts
-      }, { cacheSeconds: 300, request });
+      }, { cacheSeconds: 1800, request });
+      await putCache(cacheKey, res, 1800);
+      return res;
     } catch (err) {
-      return apiError(err.message, err.status || 502, {}, request);
+      return apiError(err.message, err.status || 502, {
+        retryAfterSeconds: err.retryAfterSeconds || null
+      }, request);
     }
   }
 
@@ -44,15 +51,23 @@ export async function handleOptionRoutes(request, env, url) {
     if (!instrumentKey) {
       return apiError("instrument_key is required", 400, {}, request);
     }
+    const cacheKey = `${url.origin}/api/option-ltp?k=${encodeURIComponent(instrumentKey)}`;
+    const cached = await matchCache(cacheKey);
+    if (cached) return cached;
+
     try {
       const data = await getUpstoxLtp(env, instrumentKey);
-      return json({
+      const res = json({
         connected: true,
         statusCode: 200,
         data
-      }, { cacheSeconds: 3, request });
+      }, { cacheSeconds: 5, request });
+      await putCache(cacheKey, res, 5);
+      return res;
     } catch (err) {
-      return apiError(err.message, err.status || 502, {}, request);
+      return apiError(err.message, err.status || 502, {
+        retryAfterSeconds: err.retryAfterSeconds || null
+      }, request);
     }
   }
 
@@ -69,6 +84,9 @@ export async function handleOptionRoutes(request, env, url) {
     const rawStrike = searchParams.get("strike");
     const requestedStrike = rawStrike && Number(rawStrike) > 0 ? Number(rawStrike) : null;
     const requestedExpiry = searchParams.get("expiry") || null;
+    const cacheKey = `${url.origin}/api/auto-option?m=${market.id}&t=${type}&s=${requestedStrike || "atm"}&e=${requestedExpiry || "near"}`;
+    const cached = await matchCache(cacheKey);
+    if (cached) return cached;
 
     try {
       const [spotData, allContracts] = await Promise.all([
@@ -122,7 +140,7 @@ export async function handleOptionRoutes(request, env, url) {
       }
 
       const lotSize = Number(selected.lot_size || market.defaultLotSize || 1);
-      return json({
+      const res = json({
         connected: true,
         market: market.id,
         spot: roundTo(spot, 2),
@@ -135,9 +153,13 @@ export async function handleOptionRoutes(request, env, url) {
         lotSize,
         premium: roundTo(premium, 2),
         tradePlan: buildOptionPremiumPlan(premium, lotSize)
-      }, { cacheSeconds: 5, request });
+      }, { cacheSeconds: 8, request });
+      await putCache(cacheKey, res, 8);
+      return res;
     } catch (err) {
-      return apiError(err.message, err.status || 502, {}, request);
+      return apiError(err.message, err.status || 502, {
+        retryAfterSeconds: err.retryAfterSeconds || null
+      }, request);
     }
   }
 
@@ -149,6 +171,9 @@ export async function handleOptionRoutes(request, env, url) {
     }
     const strikeWindow = Math.min(25, Math.max(4, Number(searchParams.get("window") || 10)));
     let expiry = searchParams.get("expiry") || null;
+    const cacheKey = `${url.origin}/api/option-chain?m=${market.id}&w=${strikeWindow}&e=${expiry || "near"}`;
+    const cached = await matchCache(cacheKey);
+    if (cached) return cached;
 
     try {
       const [contracts, spotData] = await Promise.all([
@@ -172,16 +197,20 @@ export async function handleOptionRoutes(request, env, url) {
       const lotSize = Number(contracts.find((c) => c.expiry === expiry)?.lot_size || market.defaultLotSize || 1);
 
       const analysis = analyzeOptionChain(rawChain, effectiveSpot, expiry, strikeWindow);
-      return json({
+      const res = json({
         connected: true,
         market: market.id,
         name: market.name,
         lotSize,
         availableExpiries: expiries.slice(0, 10),
         ...analysis
-      }, { cacheSeconds: 15, request });
+      }, { cacheSeconds: 20, request });
+      await putCache(cacheKey, res, 20);
+      return res;
     } catch (err) {
-      return apiError(err.message, err.status || 502, {}, request);
+      return apiError(err.message, err.status || 502, {
+        retryAfterSeconds: err.retryAfterSeconds || null
+      }, request);
     }
   }
 

@@ -11,6 +11,7 @@ export async function renderChartView(container, ctx, params = {}) {
   let selectedTf = params.timeframe || "5m";
   let signalMode = params.mode || "balanced";
   let sourcePref = "futures";
+  let chartBackoffUntil = 0;
   const overlays = { ema: true, vwap: true, bb: false, supertrend: false, gann: true, swings: true };
   let lastData = null;
 
@@ -238,6 +239,9 @@ export async function renderChartView(container, ctx, params = {}) {
       redrawCharts();
     } catch (err) {
       if (!ctx.isActive()) return;
+      if (err?.status === 429) {
+        chartBackoffUntil = Date.now() + Number(err.data?.retryAfterSeconds || 30) * 1000;
+      }
       const conn = container.querySelector("#chConnBadge");
       if (conn) {
         conn.textContent = "● ERROR";
@@ -315,10 +319,39 @@ export async function renderChartView(container, ctx, params = {}) {
     });
   });
 
+  let chartInFlight = false;
+
+  async function safeChartTick() {
+    if (!ctx.isActive() || document.hidden || chartInFlight || Date.now() < chartBackoffUntil) return;
+    chartInFlight = true;
+    try {
+      await loadChart();
+    } catch (err) {
+      if (err?.status === 429) {
+        chartBackoffUntil = Date.now() + Number(err.data?.retryAfterSeconds || 30) * 1000;
+      }
+    } finally {
+      chartInFlight = false;
+    }
+  }
+
   loadChart();
   const timer = setInterval(() => {
     if (!ctx.isActive()) return clearInterval(timer);
-    loadChart();
+    safeChartTick();
   }, 60_000);
-  return { cleanup: () => clearInterval(timer) };
+
+  const onVisibility = () => {
+    if (!document.hidden && ctx.isActive() && Date.now() >= chartBackoffUntil) {
+      safeChartTick();
+    }
+  };
+  document.addEventListener("visibilitychange", onVisibility);
+
+  return {
+    cleanup: () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+    }
+  };
 }

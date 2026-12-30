@@ -130,20 +130,36 @@ async function navigate(viewName, params = {}) {
   }
 }
 
+let tickerInFlight = false;
+let tickerBackoffUntil = 0;
+
 async function refreshTickerTape() {
+  if (document.hidden || tickerInFlight || Date.now() < tickerBackoffUntil) return;
+  tickerInFlight = true;
   const ids = ["NIFTY50", "BANKNIFTY", "BTCINR", "ETHINR", "SOLINR"];
-  await Promise.all(
-    ids.map(async (id) => {
+  try {
+    // 1 batched request instead of 5 separate requests
+    const res = await apiFetch(`/api/live-prices?markets=${ids.join(",")}`);
+    const prices = res?.prices || {};
+    for (const id of ids) {
       const el = document.getElementById(`tick-${id}`);
-      if (!el) return;
-      try {
-        const q = await apiFetch(`/api/live-price?market=${id}`);
-        el.textContent = fmtInr(q.price, id === "SOLINR" ? 2 : 0);
-      } catch {
-        el.textContent = "—";
+      if (!el) continue;
+      const q = prices[id];
+      el.textContent = q?.connected && Number.isFinite(Number(q.price))
+        ? fmtInr(q.price, id === "SOLINR" ? 2 : 0)
+        : "—";
+      if (q?.status === 429) {
+        tickerBackoffUntil = Date.now() + 30_000;
       }
-    })
-  );
+    }
+  } catch (err) {
+    if (err?.status === 429) {
+      const waitSec = Number(err.data?.retryAfterSeconds || 30);
+      tickerBackoffUntil = Date.now() + waitSec * 1000;
+    }
+  } finally {
+    tickerInFlight = false;
+  }
 }
 
 async function bootstrap() {
@@ -211,7 +227,14 @@ async function bootstrap() {
   await navigate(VIEWS[routePart] ? routePart : "dashboard", params);
 
   refreshTickerTape();
-  setInterval(refreshTickerTape, 15_000);
+  setInterval(refreshTickerTape, 20_000);
+
+  // Safely resume ticker updates when tab becomes visible again
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) {
+      refreshTickerTape();
+    }
+  });
 }
 
 bootstrap();

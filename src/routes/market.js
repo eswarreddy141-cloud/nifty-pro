@@ -125,6 +125,79 @@ function checkCandleFreshness(latestCandle, market, intervalMs) {
 export async function handleMarketRoutes(request, env, url) {
   const { pathname, searchParams } = url;
 
+  // ---- /api/live-prices (batched ticker endpoint: 1 Upstox call for all NSE markets!) ----
+  if (pathname === "/api/live-prices") {
+    const rawList = searchParams.get("markets") || "NIFTY50,BANKNIFTY,BTCINR,ETHINR,SOLINR";
+    const markets = [...new Set(rawList.split(",").map((id) => resolveMarket(id)).filter(Boolean))].slice(0, 15);
+    if (!markets.length) return apiError("No valid markets specified", 400, {}, request);
+
+    const cacheKey = `${url.origin}/api/live-prices?m=${markets.map((m) => m.id).sort().join(",")}`;
+    const cached = await matchCache(cacheKey);
+    if (cached) return cached;
+
+    const results = {};
+    const upstoxMarkets = markets.filter((m) => m.provider === "upstox");
+    const cryptoMarkets = markets.filter((m) => m.provider === "coindcx");
+
+    // 1 single batched Upstox quotes request for ALL NSE/BSE markets
+    const upstoxTask = upstoxMarkets.length
+      ? getUpstoxQuotes(env, upstoxMarkets.map((m) => m.instrumentKey))
+          .then((quotes) => {
+            for (const m of upstoxMarkets) {
+              const q = quotes[m.quoteKey] || quotes[m.instrumentKey];
+              if (!q || !Number.isFinite(Number(q.last_price))) continue;
+              const ltp = Number(q.last_price);
+              const hasNetChange =
+                q.net_change !== undefined &&
+                q.net_change !== null &&
+                Number.isFinite(Number(q.net_change));
+              const netChange = hasNetChange ? Number(q.net_change) : null;
+              const prevClose = hasNetChange ? ltp - netChange : Number(q.ohlc?.close || 0);
+              const changePct = prevClose > 0
+                ? ((hasNetChange ? netChange : ltp - prevClose) / prevClose) * 100
+                : null;
+              results[m.id] = {
+                connected: true,
+                market: m.id,
+                name: m.name,
+                provider: m.provider,
+                price: ltp,
+                netChange: netChange !== null ? roundTo(netChange, 2) : null,
+                change24hPct: changePct !== null ? roundTo(changePct, 2) : null,
+                prevClose: prevClose > 0 ? roundTo(prevClose, 2) : null,
+                timestamp: Date.now()
+              };
+            }
+          })
+          .catch((err) => {
+            for (const m of upstoxMarkets) {
+              results[m.id] = { connected: false, market: m.id, error: err.message, status: err.status };
+            }
+          })
+      : Promise.resolve();
+
+    // Crypto prices fetched in parallel
+    const cryptoTasks = cryptoMarkets.map((m) =>
+      getMarketLatestPrice(env, m)
+        .then((d) => {
+          results[m.id] = { connected: true, market: m.id, name: m.name, provider: m.provider, ...d };
+        })
+        .catch((err) => {
+          results[m.id] = { connected: false, market: m.id, error: err.message };
+        })
+    );
+
+    await Promise.all([upstoxTask, ...cryptoTasks]);
+
+    const res = json({
+      connected: Object.values(results).some((r) => r.connected),
+      count: Object.keys(results).length,
+      prices: results
+    }, { cacheSeconds: 5, request });
+    await putCache(cacheKey, res, 5);
+    return res;
+  }
+
   // ---- /api/live-price (backward compatible + supports ?market=) ----
   if (pathname === "/api/live-price") {
     const marketId = searchParams.get("market") || "NIFTY50";
@@ -147,9 +220,14 @@ export async function handleMarketRoutes(request, env, url) {
       await putCache(cacheKey, res, 5);
       return res;
     } catch (err) {
-      return apiError(err.message || "Live price unavailable", err.status === 429 ? 429 : 502, {
-        market: market.id
-      }, request);
+      const headers = err.retryAfterSeconds ? { "Retry-After": String(err.retryAfterSeconds) } : {};
+      return json({
+        connected: false,
+        ok: false,
+        error: err.message || "Live price unavailable",
+        market: market.id,
+        retryAfterSeconds: err.retryAfterSeconds || null
+      }, { status: err.status === 429 ? 429 : 502, headers, request });
     }
   }
 
@@ -239,6 +317,9 @@ export async function handleMarketRoutes(request, env, url) {
   if (pathname === "/api/nifty-future") {
     const query = (searchParams.get("query") || "NIFTY").toUpperCase();
     const requestedExpiry = searchParams.get("expiry") || null;
+    const futCacheKey = `${url.origin}/api/nifty-future?q=${query}&e=${requestedExpiry || "auto"}`;
+    const cachedFut = await matchCache(futCacheKey);
+    if (cachedFut) return cachedFut;
     try {
       const today = formatDateIST();
       let expiryUsed = requestedExpiry || "current_month";
@@ -261,16 +342,18 @@ export async function handleMarketRoutes(request, env, url) {
         ? searchRes.data
         : (resolved ? [resolved] : []);
 
-      return json({
+      const res = json({
         connected: true,
         statusCode: 200,
         expiryUsed,
         activeContract: resolved,
         data: finalData,
         meta_data: searchRes.meta
-      }, { cacheSeconds: 300, request });
+      }, { cacheSeconds: 600, request });
+      await putCache(futCacheKey, res, 600);
+      return res;
     } catch (err) {
-      return apiError(err.message, 502, {}, request);
+      return apiError(err.message, err.status === 429 ? 429 : 502, {}, request);
     }
   }
 

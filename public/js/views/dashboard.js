@@ -21,6 +21,7 @@ export async function renderDashboard(container, ctx, params = {}) {
   let signalMode = params.mode || "balanced"; // "fast" | "balanced" | "strict"
   let lastData = null;
   let lastOption = null;
+  let backoffUntil = 0;
 
   container.innerHTML = `
     <div class="sd-wrap">
@@ -441,6 +442,9 @@ export async function renderDashboard(container, ctx, params = {}) {
       }
     } catch (err) {
       if (!ctx.isActive()) return;
+      if (err?.status === 429) {
+        backoffUntil = Date.now() + Number(err.data?.retryAfterSeconds || 30) * 1000;
+      }
       renderUnavailable(err.message);
     }
   }
@@ -503,21 +507,64 @@ export async function renderDashboard(container, ctx, params = {}) {
     btn.addEventListener("click", () => ctx.navigate(btn.dataset.go));
   });
 
-  // Load immediately & refresh on intervals
+  // Load immediately & refresh on visibility-aware intervals with 429 backoff
+  let priceInFlight = false;
+  let fullInFlight = false;
+
+  async function safeSpotTick() {
+    if (!ctx.isActive() || document.hidden || priceInFlight || Date.now() < backoffUntil) return;
+    priceInFlight = true;
+    try {
+      const q = await apiFetch(`/api/live-price?market=${encodeURIComponent(activeMarket)}`);
+      if (!ctx.isActive()) return;
+      if (q.connected && Number.isFinite(Number(q.price))) {
+        setT("sdPrice", fmtInr(q.price));
+      }
+    } catch (err) {
+      if (err?.status === 429) {
+        backoffUntil = Date.now() + Number(err.data?.retryAfterSeconds || 30) * 1000;
+      }
+    } finally {
+      priceInFlight = false;
+    }
+  }
+
+  async function safeFullTick() {
+    if (!ctx.isActive() || document.hidden || fullInFlight || Date.now() < backoffUntil) return;
+    fullInFlight = true;
+    try {
+      await loadDashboard();
+    } catch (err) {
+      if (err?.status === 429) {
+        backoffUntil = Date.now() + Number(err.data?.retryAfterSeconds || 30) * 1000;
+      }
+    } finally {
+      fullInFlight = false;
+    }
+  }
+
   loadDashboard();
   const priceTimer = setInterval(() => {
     if (!ctx.isActive()) return clearInterval(priceTimer);
-    loadLiveSpotPrice();
-  }, 15_000);
+    safeSpotTick();
+  }, 20_000);
   const fullTimer = setInterval(() => {
     if (!ctx.isActive()) return clearInterval(fullTimer);
-    loadDashboard();
+    safeFullTick();
   }, 60_000);
+
+  const onVisibility = () => {
+    if (!document.hidden && ctx.isActive() && Date.now() >= backoffUntil) {
+      safeSpotTick();
+    }
+  };
+  document.addEventListener("visibilitychange", onVisibility);
 
   return {
     cleanup: () => {
       clearInterval(priceTimer);
       clearInterval(fullTimer);
+      document.removeEventListener("visibilitychange", onVisibility);
     }
   };
 }

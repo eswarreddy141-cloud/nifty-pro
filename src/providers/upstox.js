@@ -27,28 +27,208 @@ function authHeaders(env, extra = {}) {
   };
 }
 
-async function upstoxFetch(url, env, options = {}, timeoutMs = 10000) {
-  const res = await fetchWithTimeout(
-    url,
-    {
-      ...options,
-      headers: {
-        ...authHeaders(env),
-        ...(options.headers || {})
-      }
-    },
-    timeoutMs
-  );
+// ---- Shared Server-Side Cache, Request Deduplication & 429 Backoff ----
+const MAX_CACHE_ENTRIES = 150;
+const memResponseCache = new Map(); // url -> { expiresAt, result }
+const inFlightGets = new Map();     // url -> Promise<result>
+let rateLimitUntilMs = 0;
+let rateLimitStrike = 0;
 
-  const raw = await res.text();
-  let data = null;
-  try {
-    data = JSON.parse(raw);
-  } catch {
-    data = { raw: raw.slice(0, 300) };
+// Lightweight internal telemetry for verification/tests (no secrets stored)
+export const _upstoxMetrics = {
+  networkCalls: 0,
+  cacheHits: 0,
+  dedupedCalls: 0,
+  cooldownBlocks: 0,
+  rateLimitsHit: 0
+};
+
+function parseRetryAfterSeconds(headerValue) {
+  if (!headerValue) return 0;
+  const trimmed = String(headerValue).trim();
+  const asNum = Number(trimmed);
+  if (Number.isFinite(asNum) && asNum >= 0) return Math.ceil(asNum);
+  const asDate = Date.parse(trimmed);
+  if (Number.isFinite(asDate)) {
+    return Math.max(0, Math.ceil((asDate - Date.now()) / 1000));
+  }
+  return 0;
+}
+
+function getCachedEntry(key) {
+  const entry = memResponseCache.get(key);
+  if (!entry) return null;
+  if (Date.now() >= entry.expiresAt) {
+    memResponseCache.delete(key);
+    return null;
+  }
+  return entry.result;
+}
+
+function setCachedEntry(key, result, ttlSeconds) {
+  if (ttlSeconds <= 0) return;
+  if (memResponseCache.size >= MAX_CACHE_ENTRIES) {
+    const oldestKey = memResponseCache.keys().next().value;
+    if (oldestKey !== undefined) memResponseCache.delete(oldestKey);
+  }
+  memResponseCache.set(key, {
+    expiresAt: Date.now() + ttlSeconds * 1000,
+    result
+  });
+}
+
+function createRateLimitResult(retryAfterSeconds, message) {
+  return {
+    ok: false,
+    status: 429,
+    retryAfterSeconds,
+    data: { message: message || `Upstox rate limit cooldown active (${retryAfterSeconds}s remaining)` }
+  };
+}
+
+export function getRateLimitState() {
+  const remainingMs = Math.max(0, rateLimitUntilMs - Date.now());
+  return {
+    active: remainingMs > 0,
+    retryAfterSeconds: Math.ceil(remainingMs / 1000),
+    strike: rateLimitStrike
+  };
+}
+
+export function _resetUpstoxClientState() {
+  memResponseCache.clear();
+  inFlightGets.clear();
+  rateLimitUntilMs = 0;
+  rateLimitStrike = 0;
+  _upstoxMetrics.networkCalls = 0;
+  _upstoxMetrics.cacheHits = 0;
+  _upstoxMetrics.dedupedCalls = 0;
+  _upstoxMetrics.cooldownBlocks = 0;
+  _upstoxMetrics.rateLimitsHit = 0;
+}
+
+async function upstoxFetch(url, env, options = {}, timeoutMs = 10000) {
+  const method = String(options.method || "GET").toUpperCase();
+  const cacheTtlSeconds = method === "GET" ? Number(options.cacheTtlSeconds || 0) : 0;
+  const dedupe = method === "GET" && options.dedupe !== false;
+  const bypassCooldown = Boolean(options.bypassCooldown);
+
+  // 1. Respect active HTTP 429 backoff window (never hammer Upstox during cooldown)
+  if (!bypassCooldown && Date.now() < rateLimitUntilMs) {
+    _upstoxMetrics.cooldownBlocks += 1;
+    const waitSec = Math.max(1, Math.ceil((rateLimitUntilMs - Date.now()) / 1000));
+    return createRateLimitResult(waitSec);
   }
 
-  return { ok: res.ok, status: res.status, data };
+  // 2. Check in-memory TTL cache first
+  if (cacheTtlSeconds > 0) {
+    const memHit = getCachedEntry(url);
+    if (memHit) {
+      _upstoxMetrics.cacheHits += 1;
+      return memHit;
+    }
+  }
+
+  // 3. Deduplicate concurrent identical GET requests (single outbound call)
+  if (dedupe && inFlightGets.has(url)) {
+    _upstoxMetrics.dedupedCalls += 1;
+    return await inFlightGets.get(url);
+  }
+
+  const doFetch = async () => {
+    // Also check shared Edge Cache API when cacheTtlSeconds >= 10
+    const edgeCacheKey = `https://upstox-cache.internal/${encodeURIComponent(url)}`;
+    if (cacheTtlSeconds >= 10) {
+      const edgeHit = await matchCache(edgeCacheKey);
+      if (edgeHit) {
+        try {
+          const parsed = await edgeHit.json();
+          const resObj = { ok: true, status: 200, data: parsed };
+          setCachedEntry(url, resObj, cacheTtlSeconds);
+          _upstoxMetrics.cacheHits += 1;
+          return resObj;
+        } catch {
+          // Proceed to network on corrupt cache body
+        }
+      }
+    }
+
+    // Re-check shared Edge 429 cooldown flag across isolates/PoPs
+    const cooldownUrl = "https://upstox-cache.internal/__cooldown_429";
+    if (!bypassCooldown) {
+      const edgeCool = await matchCache(cooldownUrl);
+      if (edgeCool) {
+        _upstoxMetrics.cooldownBlocks += 1;
+        return createRateLimitResult(30, "Upstox shared rate-limit cooldown active");
+      }
+    }
+
+    _upstoxMetrics.networkCalls += 1;
+    const fetchOpts = { ...options };
+    delete fetchOpts.cacheTtlSeconds;
+    delete fetchOpts.dedupe;
+    delete fetchOpts.bypassCooldown;
+
+    const res = await fetchWithTimeout(
+      url,
+      {
+        ...fetchOpts,
+        headers: {
+          ...authHeaders(env),
+          ...(fetchOpts.headers || {})
+        }
+      },
+      timeoutMs
+    );
+
+    const raw = await res.text();
+    let data = null;
+    try {
+      data = JSON.parse(raw);
+    } catch {
+      data = { raw: raw.slice(0, 300) };
+    }
+
+    if (res.status === 429) {
+      _upstoxMetrics.rateLimitsHit += 1;
+      rateLimitStrike = Math.min(5, rateLimitStrike + 1);
+      const expBackoff = Math.min(300, 15 * Math.pow(2, rateLimitStrike - 1));
+      const retryAfter = parseRetryAfterSeconds(res.headers.get("Retry-After"));
+      const waitSec = Math.min(300, Math.max(5, retryAfter, expBackoff));
+      rateLimitUntilMs = Date.now() + waitSec * 1000;
+      await putCache(cooldownUrl, new Response("1", { status: 200 }), waitSec);
+      return createRateLimitResult(
+        waitSec,
+        data?.message || `Upstox API rate limited (429). Backing off for ${waitSec}s.`
+      );
+    }
+
+    // Reset backoff strike counter on any successful response
+    if (res.ok && rateLimitStrike > 0) {
+      rateLimitStrike = 0;
+      rateLimitUntilMs = 0;
+    }
+
+    const result = { ok: res.ok, status: res.status, data };
+    if (res.ok && cacheTtlSeconds > 0) {
+      setCachedEntry(url, result, cacheTtlSeconds);
+      if (cacheTtlSeconds >= 10) {
+        await putCache(edgeCacheKey, new Response(JSON.stringify(data), {
+          status: 200,
+          headers: { "Content-Type": "application/json" }
+        }), cacheTtlSeconds);
+      }
+    }
+    return result;
+  };
+
+  if (!dedupe) return await doFetch();
+
+  const promise = doFetch().finally(() => {
+    inFlightGets.delete(url);
+  });
+  inFlightGets.set(url, promise);
+  return await promise;
 }
 
 /**
@@ -95,12 +275,13 @@ export function normalizeUpstoxCandles(rawCandles) {
  * Fetch LTP for one or more Upstox instrument keys.
  */
 export async function getUpstoxLtp(env, instrumentKeys) {
-  const keys = Array.isArray(instrumentKeys) ? instrumentKeys.join(",") : instrumentKeys;
+  const keys = Array.isArray(instrumentKeys) ? [...new Set(instrumentKeys)].sort().join(",") : instrumentKeys;
   const url = `${UPSTOX_BASE}/v2/market-quote/ltp?instrument_key=${encodeURIComponent(keys)}`;
-  const { ok, status, data } = await upstoxFetch(url, env);
+  const { ok, status, data, retryAfterSeconds } = await upstoxFetch(url, env, { cacheTtlSeconds: 5 });
   if (!ok) {
     const err = new Error(data?.message || JSON.stringify(data?.errors || data) || `Upstox LTP HTTP ${status}`);
     err.status = status;
+    err.retryAfterSeconds = retryAfterSeconds;
     err.details = data;
     throw err;
   }
@@ -111,12 +292,13 @@ export async function getUpstoxLtp(env, instrumentKeys) {
  * Fetch full market quotes (OHLC, volume, OI, depth) for one or more keys.
  */
 export async function getUpstoxQuotes(env, instrumentKeys) {
-  const keys = Array.isArray(instrumentKeys) ? instrumentKeys.join(",") : instrumentKeys;
+  const keys = Array.isArray(instrumentKeys) ? [...new Set(instrumentKeys)].sort().join(",") : instrumentKeys;
   const url = `${UPSTOX_BASE}/v2/market-quote/quotes?instrument_key=${encodeURIComponent(keys)}`;
-  const { ok, status, data } = await upstoxFetch(url, env);
+  const { ok, status, data, retryAfterSeconds } = await upstoxFetch(url, env, { cacheTtlSeconds: 5 });
   if (!ok) {
     const err = new Error(data?.message || `Upstox Quote HTTP ${status}`);
     err.status = status;
+    err.retryAfterSeconds = retryAfterSeconds;
     err.details = data;
     throw err;
   }
@@ -128,34 +310,21 @@ export async function getUpstoxQuotes(env, instrumentKeys) {
  */
 export async function getUpstoxCandles(env, instrumentKey, timeframe = "5m", options = {}) {
   const tf = resolveTimeframe(timeframe);
-  const { includeIntraday = true, lookbackDays = tf.lookbackDays, origin = "https://worker.local" } = options;
-
-  // Rate-limit cooldown check
-  const cooldownUrl = `${origin}/__internal/upstox-429-cooldown`;
-  const cooldown = await matchCache(cooldownUrl);
-  if (cooldown) {
-    const err = new Error("Upstox rate limit cooldown active");
-    err.status = 429;
-    throw err;
-  }
+  const { includeIntraday = true, lookbackDays = tf.lookbackDays } = options;
 
   const toDate = formatDateIST();
   const fromDate = shiftDateDays(toDate, -lookbackDays);
   const encKey = encodeURIComponent(instrumentKey);
 
+  // Historical candles change slowly (cache 60s for intraday TFs, 300s for 1d)
+  const histTtl = tf.id === "1d" ? 300 : tf.id === "1h" ? 120 : 60;
   const histUrl = `${UPSTOX_BASE}/v3/historical-candle/${encKey}/${tf.upstoxUnit}/${tf.upstoxInterval}/${toDate}/${fromDate}`;
-  const histRes = await upstoxFetch(histUrl, env);
-
-  if (histRes.status === 429) {
-    await putCache(cooldownUrl, new Response("1", { status: 200 }), 90);
-    const err = new Error("Upstox API rate limited (429)");
-    err.status = 429;
-    throw err;
-  }
+  const histRes = await upstoxFetch(histUrl, env, { cacheTtlSeconds: histTtl });
 
   if (!histRes.ok) {
     const err = new Error(histRes.data?.message || `Upstox candle HTTP ${histRes.status}`);
     err.status = histRes.status;
+    err.retryAfterSeconds = histRes.retryAfterSeconds;
     err.details = histRes.data;
     throw err;
   }
@@ -163,11 +332,11 @@ export async function getUpstoxCandles(env, instrumentKey, timeframe = "5m", opt
   const rawHistorical = histRes.data?.data?.candles || [];
   let combined = normalizeUpstoxCandles(rawHistorical);
 
-  // Merge today's intraday candles for minute/hour timeframes
+  // Merge today's intraday candles for minute/hour timeframes (cache 20s)
   if (includeIntraday && tf.upstoxUnit !== "days") {
     try {
       const intraUrl = `${UPSTOX_BASE}/v3/historical-candle/intraday/${encKey}/${tf.upstoxUnit}/${tf.upstoxInterval}`;
-      const intraRes = await upstoxFetch(intraUrl, env);
+      const intraRes = await upstoxFetch(intraUrl, env, { cacheTtlSeconds: 20 });
       if (intraRes.ok) {
         const intraNorm = normalizeUpstoxCandles(intraRes.data?.data?.candles || []);
         if (intraNorm.length) {
@@ -199,10 +368,11 @@ export async function getUpstoxIntradayCandles(env, instrumentKey, timeframe = "
   const tf = resolveTimeframe(timeframe);
   const encKey = encodeURIComponent(instrumentKey);
   const url = `${UPSTOX_BASE}/v3/historical-candle/intraday/${encKey}/${tf.upstoxUnit}/${tf.upstoxInterval}`;
-  const { ok, status, data } = await upstoxFetch(url, env);
+  const { ok, status, data, retryAfterSeconds } = await upstoxFetch(url, env, { cacheTtlSeconds: 20 });
   if (!ok) {
     const err = new Error(data?.message || `Upstox intraday HTTP ${status}`);
     err.status = status;
+    err.retryAfterSeconds = retryAfterSeconds;
     err.details = data;
     throw err;
   }
@@ -231,10 +401,11 @@ export async function searchUpstoxFutures(env, query = "NIFTY", expiry = "curren
     records: "30"
   });
   const url = `${UPSTOX_BASE}/v2/instruments/search?${params.toString()}`;
-  const { ok, status, data } = await upstoxFetch(url, env);
+  const { ok, status, data, retryAfterSeconds } = await upstoxFetch(url, env, { cacheTtlSeconds: 600 });
   if (!ok) {
     const err = new Error(data?.message || `Upstox futures search HTTP ${status}`);
     err.status = status;
+    err.retryAfterSeconds = retryAfterSeconds;
     err.details = data;
     throw err;
   }
@@ -314,10 +485,11 @@ export async function getUpstoxOptionContracts(env, instrumentKey = "NSE_INDEX|N
   url.searchParams.set("instrument_key", instrumentKey);
   if (expiryDate) url.searchParams.set("expiry_date", expiryDate);
 
-  const { ok, status, data } = await upstoxFetch(url.toString(), env);
+  const { ok, status, data, retryAfterSeconds } = await upstoxFetch(url.toString(), env, { cacheTtlSeconds: 1800 });
   if (!ok) {
     const err = new Error(data?.message || `Upstox option contracts HTTP ${status}`);
     err.status = status;
+    err.retryAfterSeconds = retryAfterSeconds;
     err.details = data;
     throw err;
   }
@@ -332,10 +504,11 @@ export async function getUpstoxOptionChain(env, instrumentKey = "NSE_INDEX|Nifty
   url.searchParams.set("instrument_key", instrumentKey);
   if (expiryDate) url.searchParams.set("expiry_date", expiryDate);
 
-  const { ok, status, data } = await upstoxFetch(url.toString(), env);
+  const { ok, status, data, retryAfterSeconds } = await upstoxFetch(url.toString(), env, { cacheTtlSeconds: 20 });
   if (!ok) {
     const err = new Error(data?.message || `Upstox option chain HTTP ${status}`);
     err.status = status;
+    err.retryAfterSeconds = retryAfterSeconds;
     err.details = data;
     throw err;
   }
