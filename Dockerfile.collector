@@ -7,7 +7,7 @@ WORKDIR /app
 # Only copy the zero-dependency collector and its shared Upstox/market helpers
 COPY package.json ./
 COPY src/config ./src/config
-COPY src/lib/http.js ./src/lib/http.js
+COPY src/lib ./src/lib
 COPY src/providers/upstox.js ./src/providers/upstox.js
 COPY scripts/upstox-ws-collector.mjs ./scripts/upstox-ws-collector.mjs
 
