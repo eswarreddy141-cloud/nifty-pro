@@ -9,6 +9,7 @@ export async function renderChartView(container, ctx, params = {}) {
   const markets = ctx.markets || [];
   let selectedMarket = params.market || ctx.activeMarket || "NIFTY50";
   let selectedTf = params.timeframe || "5m";
+  let signalMode = params.mode || "balanced";
   let sourcePref = "futures";
   const overlays = { ema: true, vwap: true, bb: false, supertrend: false, gann: true, swings: true };
   let lastData = null;
@@ -22,6 +23,11 @@ export async function renderChartView(container, ctx, params = {}) {
       <div class="btn-group">
         <select id="chMarketSel" style="width:180px">
           ${markets.map((m) => `<option value="${esc(m.id)}" ${m.id === selectedMarket ? "selected" : ""}>${esc(m.id)} — ${esc(m.name)}</option>`).join("")}
+        </select>
+        <select id="chModeSel" style="width:120px" title="Signal Sensitivity">
+          <option value="fast" ${signalMode === "fast" ? "selected" : ""}>⚡ Fast</option>
+          <option value="balanced" ${signalMode === "balanced" ? "selected" : ""}>● Balanced</option>
+          <option value="strict" ${signalMode === "strict" ? "selected" : ""}>🛡 Strict</option>
         </select>
         <select id="chTfSel" style="width:95px">
           ${["1m", "5m", "15m", "30m", "1h", "1d"].map((tf) => `<option value="${tf}" ${tf === selectedTf ? "selected" : ""}>${tf}</option>`).join("")}
@@ -159,7 +165,7 @@ export async function renderChartView(container, ctx, params = {}) {
     setText("chConnBadge", "Loading...");
     try {
       const data = await apiFetch(
-        `/api/indicators?market=${encodeURIComponent(selectedMarket)}&timeframe=${selectedTf}&series=true&source=${sourcePref}`
+        `/api/indicators?market=${encodeURIComponent(selectedMarket)}&timeframe=${selectedTf}&series=true&source=${sourcePref}&mode=${signalMode}`
       );
       if (!ctx.isActive()) return;
       lastData = data;
@@ -284,6 +290,10 @@ export async function renderChartView(container, ctx, params = {}) {
 
   container.querySelector("#chMarketSel").addEventListener("change", (e) => {
     selectedMarket = e.target.value;
+    loadChart();
+  });
+  container.querySelector("#chModeSel")?.addEventListener("change", (e) => {
+    signalMode = e.target.value;
     loadChart();
   });
   container.querySelector("#chTfSel").addEventListener("change", (e) => {

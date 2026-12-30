@@ -17,6 +17,9 @@ export async function handleScannerRoutes(request, env, url) {
   if (pathname === "/api/scanner") {
     const tf = resolveTimeframe(searchParams.get("timeframe") || "5m");
     const group = (searchParams.get("group") || "all").toLowerCase();
+    const mode = ["fast", "balanced", "strict"].includes((searchParams.get("mode") || "balanced").toLowerCase())
+      ? searchParams.get("mode").toLowerCase()
+      : "balanced";
     const customList = searchParams.get("markets");
 
     let targets;
@@ -33,7 +36,7 @@ export async function handleScannerRoutes(request, env, url) {
         if (group === "indices") return m.assetClass === "index";
         if (group === "equities") return m.assetClass === "equity";
         // "all": prioritize top 9 to stay fast inside Worker CPU/subrequest budgets
-        return ["NIFTY50", "BANKNIFTY", "FINNIFTY", "RELIANCE", "TCS", "BTCINR", "ETHINR", "SOLINR", "XRPINR"].includes(m.id);
+        return ["NIFTY50", "BANKNIFTY", "SENSEX", "FINNIFTY", "RELIANCE", "BTCINR", "ETHINR", "SOLINR", "XRPINR"].includes(m.id);
       });
     }
 
@@ -64,8 +67,9 @@ export async function handleScannerRoutes(request, env, url) {
             fresh: true,
             assetLabel: market.shortName,
             isOptionUnderlying: market.supportsOptions,
+            mode,
             requireVolume: bundle.hasVolume,
-            requireGann: true
+            requireGann: mode === "strict"
           });
           const prevClose = bundle.previous?.close || bundle.price;
           const barChangePct = prevClose > 0 ? ((bundle.price - prevClose) / prevClose) * 100 : 0;

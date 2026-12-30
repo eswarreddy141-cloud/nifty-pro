@@ -20,7 +20,7 @@ export const MARKETS = {
     tickSize: 0.05,
     sessionType: "IST",
     defaultTimeframe: "5m",
-    gannStepMode: "classic"
+    gannStepMode: "scaled"
   },
   BANKNIFTY: {
     id: "BANKNIFTY",
@@ -38,7 +38,7 @@ export const MARKETS = {
     tickSize: 0.05,
     sessionType: "IST",
     defaultTimeframe: "5m",
-    gannStepMode: "classic"
+    gannStepMode: "scaled"
   },
   FINNIFTY: {
     id: "FINNIFTY",
@@ -56,7 +56,7 @@ export const MARKETS = {
     tickSize: 0.05,
     sessionType: "IST",
     defaultTimeframe: "5m",
-    gannStepMode: "classic"
+    gannStepMode: "scaled"
   },
   MIDCPNIFTY: {
     id: "MIDCPNIFTY",
@@ -74,7 +74,24 @@ export const MARKETS = {
     tickSize: 0.05,
     sessionType: "IST",
     defaultTimeframe: "5m",
-    gannStepMode: "classic"
+    gannStepMode: "scaled"
+  },
+  SENSEX: {
+    id: "SENSEX",
+    name: "BSE SENSEX",
+    shortName: "SENSEX",
+    provider: "upstox",
+    assetClass: "index",
+    instrumentKey: "BSE_INDEX|SENSEX",
+    quoteKey: "BSE_INDEX:SENSEX",
+    supportsOptions: true,
+    supportsFutures: false,
+    currency: "INR",
+    defaultLotSize: 20,
+    tickSize: 0.05,
+    sessionType: "IST",
+    defaultTimeframe: "5m",
+    gannStepMode: "scaled"
   },
 
   // ---- Top Indian Equities (Upstox) ----

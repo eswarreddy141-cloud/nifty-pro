@@ -344,9 +344,12 @@ export async function handleMarketRoutes(request, env, url) {
     const tf = resolveTimeframe(searchParams.get("timeframe") || "5m");
     const includeSeries = searchParams.get("series") === "true" || searchParams.get("series") === "1";
     const completedOnly = searchParams.get("completed") !== "false";
+    const mode = ["fast", "balanced", "strict"].includes((searchParams.get("mode") || "balanced").toLowerCase())
+      ? searchParams.get("mode").toLowerCase()
+      : "balanced";
     const sourcePref = searchParams.get("source") || (market.supportsFutures ? "futures" : "spot");
 
-    const cacheKey = `${url.origin}/api/indicators?m=${market.id}&tf=${tf.id}&s=${includeSeries ? 1 : 0}&c=${completedOnly ? 1 : 0}&src=${sourcePref}`;
+    const cacheKey = `${url.origin}/api/indicators?m=${market.id}&tf=${tf.id}&s=${includeSeries ? 1 : 0}&c=${completedOnly ? 1 : 0}&src=${sourcePref}&mode=${mode}`;
     const cached = await matchCache(cacheKey);
     if (cached) return cached;
 
@@ -401,8 +404,9 @@ export async function handleMarketRoutes(request, env, url) {
         fresh,
         assetLabel: market.shortName,
         isOptionUnderlying: market.supportsOptions,
+        mode,
         requireVolume: bundle.hasVolume,
-        requireGann: true
+        requireGann: mode === "strict"
       });
 
       const payload = {
@@ -453,6 +457,7 @@ export async function handleMarketRoutes(request, env, url) {
         volumeConfirmed: bundle.volumeConfirmed,
 
         gann: bundle.gann,
+        pivots: bundle.pivots,
         swings: {
           resistance1: bundle.swings.resistance1,
           resistance2: bundle.swings.resistance2,

@@ -215,16 +215,18 @@ export async function getUpstoxIntradayCandles(env, instrumentKey, timeframe = "
   };
 }
 
+const memFuturesCache = new Map();
+
 /**
- * Search current-month futures instruments via Upstox.
+ * Search futures instruments via Upstox (supports current_month / next_month rollover).
  */
-export async function searchUpstoxFutures(env, query = "NIFTY") {
+export async function searchUpstoxFutures(env, query = "NIFTY", expiry = "current_month") {
   const params = new URLSearchParams({
     query: String(query).toUpperCase(),
     exchanges: "NSE",
     segments: "FO",
     instrument_types: "FUT",
-    expiry: "current_month",
+    expiry,
     page_number: "1",
     records: "30"
   });
@@ -243,31 +245,51 @@ export async function searchUpstoxFutures(env, query = "NIFTY") {
 }
 
 /**
- * Dynamically resolve the nearest active futures contract for an index (NIFTY/BANKNIFTY/FINNIFTY/MIDCPNIFTY).
- * Cached in D1 for 6 hours to eliminate stale hardcoded keys.
+ * Dynamically resolve the nearest ACTIVE futures contract (auto-rolls past expired month!).
+ * Cached in both memory (for Vercel/serverless) and D1 (for Cloudflare Workers) for 6 hours.
  */
 export async function resolveCurrentFuture(env, underlyingQuery = "NIFTY") {
   const q = String(underlyingQuery).toUpperCase();
-  const cacheKey = `FUT_${q}`;
-  const cached = await getInstrumentCache(env, cacheKey);
-  if (cached?.instrumentKey) return cached;
-
-  const { data } = await searchUpstoxFutures(env, q);
   const today = formatDateIST();
+  const cacheKey = `FUT_${q}_${today}`;
 
-  const matches = (data || [])
-    .filter((item) => {
-      const name = String(item.name || item.underlying_symbol || item.trading_symbol || "").toUpperCase();
-      const expiry = String(item.expiry || "").slice(0, 10);
-      const isExact =
-        name === q ||
-        String(item.underlying_symbol || "").toUpperCase() === q ||
-        String(item.trading_symbol || "").toUpperCase().startsWith(`${q} `);
-      return isExact && item.instrument_key && (!expiry || expiry >= today);
-    })
-    .sort((a, b) => String(a.expiry || "").localeCompare(String(b.expiry || "")));
+  const mem = memFuturesCache.get(cacheKey);
+  if (mem && Date.now() < mem.expiresAt) return mem.value;
 
-  const picked = matches[0] || (data || [])[0] || null;
+  const cached = await getInstrumentCache(env, cacheKey);
+  if (cached?.instrumentKey && (!cached.expiry || cached.expiry >= today)) {
+    memFuturesCache.set(cacheKey, { value: cached, expiresAt: Date.now() + 21600_000 });
+    return cached;
+  }
+
+  function pickActive(list) {
+    return (list || [])
+      .filter((item) => {
+        const name = String(item.name || item.underlying_symbol || item.trading_symbol || "").toUpperCase();
+        const expiry = String(item.expiry || "").slice(0, 10);
+        const isExact =
+          name === q ||
+          String(item.underlying_symbol || "").toUpperCase() === q ||
+          String(item.trading_symbol || "").toUpperCase().startsWith(`${q} `);
+        return isExact && item.instrument_key && expiry && expiry >= today;
+      })
+      .sort((a, b) => String(a.expiry || "").localeCompare(String(b.expiry || "")))[0] || null;
+  }
+
+  // Try current_month first; right after monthly expiry, roll cleanly to next_month!
+  let picked = null;
+  try {
+    const cur = await searchUpstoxFutures(env, q, "current_month");
+    picked = pickActive(cur.data);
+  } catch { /* fall through */ }
+
+  if (!picked) {
+    try {
+      const nxt = await searchUpstoxFutures(env, q, "next_month");
+      picked = pickActive(nxt.data);
+    } catch { /* fall through */ }
+  }
+
   if (!picked?.instrument_key) {
     throw new Error(`No active futures contract found for ${q}`);
   }
@@ -279,6 +301,7 @@ export async function resolveCurrentFuture(env, underlyingQuery = "NIFTY") {
     lotSize: Number(picked.lot_size || 0) || null
   };
 
+  memFuturesCache.set(cacheKey, { value: resolved, expiresAt: Date.now() + 21600_000 });
   await setInstrumentCache(env, cacheKey, resolved, 21600);
   return resolved;
 }

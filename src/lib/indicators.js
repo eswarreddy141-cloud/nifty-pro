@@ -335,10 +335,58 @@ export function calculateSwingLevels(candles, lookback = 2) {
 }
 
 /**
+ * Classic Daily Floor Pivot Points (P, R1-R3, S1-S3) computed from the
+ * previous session's High, Low, and Close (matches TradingView / Upstox charts).
+ */
+export function calculatePivotPoints(candles, sessionType = "IST") {
+  if (!Array.isArray(candles) || candles.length < 10) return null;
+
+  const byDate = new Map();
+  for (const c of candles) {
+    const dk = toSessionDate(c.time, sessionType);
+    let bucket = byDate.get(dk);
+    if (!bucket) {
+      bucket = { high: c.high, low: c.low, close: c.close, count: 1 };
+      byDate.set(dk, bucket);
+    } else {
+      if (c.high > bucket.high) bucket.high = c.high;
+      if (c.low < bucket.low) bucket.low = c.low;
+      bucket.close = c.close;
+      bucket.count += 1;
+    }
+  }
+
+  const dates = Array.from(byDate.keys()).sort();
+  // Use previous completed session if >= 2 dates exist, else current session's range
+  const prevDate = dates.length >= 2 ? dates[dates.length - 2] : dates[dates.length - 1];
+  const prev = byDate.get(prevDate);
+  if (!prev) return null;
+
+  const p = (prev.high + prev.low + prev.close) / 3;
+  const r1 = 2 * p - prev.low;
+  const s1 = 2 * p - prev.high;
+  const r2 = p + (prev.high - prev.low);
+  const s2 = p - (prev.high - prev.low);
+  const r3 = prev.high + 2 * (p - prev.low);
+  const s3 = prev.low - 2 * (prev.high - p);
+
+  return {
+    sessionDate: prevDate,
+    pivot: roundTo(p, 2),
+    r1: roundTo(r1, 2),
+    r2: roundTo(r2, 2),
+    r3: roundTo(r3, 2),
+    s1: roundTo(s1, 2),
+    s2: roundTo(s2, 2),
+    s3: roundTo(s3, 2)
+  };
+}
+
+/**
  * Compute full indicator bundle from sorted ascending candles.
  */
 export function computeIndicatorBundle(candles, options = {}) {
-  const { sessionType = "IST", gannStepMode = "classic" } = options;
+  const { sessionType = "IST", gannStepMode = "scaled" } = options;
   const closes = candles.map((c) => c.close);
   const lastIdx = candles.length - 1;
   const latest = candles[lastIdx];
@@ -364,6 +412,7 @@ export function computeIndicatorBundle(candles, options = {}) {
   const atrVal = atrArr[lastIdx];
   const gann = calculateGannLevels(prev.close, gannStepMode, atrVal);
   const swings = calculateSwingLevels(candles, 2);
+  const pivots = calculatePivotPoints(candles, sessionType);
 
   return {
     latest,
@@ -398,6 +447,7 @@ export function computeIndicatorBundle(candles, options = {}) {
     volumeConfirmed,
     gann,
     swings,
+    pivots,
     series: {
       ema9: ema9Arr,
       ema21: ema21Arr,

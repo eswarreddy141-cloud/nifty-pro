@@ -5,7 +5,7 @@
 import { apiFetch, fmtInr, fmtNum, fmtCompact, esc, showToast } from "../api.js";
 
 export async function renderOptionsView(container, ctx, params = {}) {
-  let market = ["NIFTY50", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY"].includes(params.market)
+  let market = ["NIFTY50", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "SENSEX"].includes(params.market)
     ? params.market
     : "NIFTY50";
   let expiry = "";
@@ -23,6 +23,7 @@ export async function renderOptionsView(container, ctx, params = {}) {
           <option value="BANKNIFTY" ${market === "BANKNIFTY" ? "selected" : ""}>BANK NIFTY</option>
           <option value="FINNIFTY" ${market === "FINNIFTY" ? "selected" : ""}>FIN NIFTY</option>
           <option value="MIDCPNIFTY" ${market === "MIDCPNIFTY" ? "selected" : ""}>MIDCPNIFTY</option>
+          <option value="SENSEX" ${market === "SENSEX" ? "selected" : ""}>SENSEX</option>
         </select>
         <select id="ocExpiry" style="width:135px"><option value="">Nearest Expiry</option></select>
         <select id="ocWindow" style="width:105px">

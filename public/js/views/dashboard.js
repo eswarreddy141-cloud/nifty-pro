@@ -9,15 +9,16 @@ import { apiFetch, fmtInr, fmtNum, fmtCompact, fmtTimeIST, esc, showToast } from
 const QUICK_MODES = [
   { id: "NIFTY50",    label: "NIFTY 50",   kind: "nse", btcStyle: false },
   { id: "BANKNIFTY",  label: "BANK NIFTY", kind: "nse", btcStyle: false },
+  { id: "SENSEX",     label: "SENSEX",     kind: "nse", btcStyle: false },
   { id: "FINNIFTY",   label: "FIN NIFTY",  kind: "nse", btcStyle: false },
   { id: "BTCINR",     label: "BITCOIN",    kind: "crypto", btcStyle: true },
-  { id: "ETHINR",     label: "ETH / INR",  kind: "crypto", btcStyle: true },
-  { id: "SOLINR",     label: "SOL / INR",  kind: "crypto", btcStyle: true }
+  { id: "ETHINR",     label: "ETH / INR",  kind: "crypto", btcStyle: true }
 ];
 
 export async function renderDashboard(container, ctx, params = {}) {
   let activeMarket = params.market || ctx.activeMarket || "NIFTY50";
   let timeframe = params.timeframe || "5m";
+  let signalMode = params.mode || "balanced"; // "fast" | "balanced" | "strict"
   let lastData = null;
   let lastOption = null;
 
@@ -30,7 +31,12 @@ export async function renderDashboard(container, ctx, params = {}) {
           <div class="text-muted" style="font-size:12px">Trading Signal Dashboard — Simple Decision View</div>
         </div>
         <div class="btn-group">
-          <select id="sdTfSel" style="width:110px">
+          <select id="sdModeSel" style="width:128px" title="Entry Sensitivity">
+            <option value="fast" ${signalMode === "fast" ? "selected" : ""}>⚡ Fast (Scalp)</option>
+            <option value="balanced" ${signalMode === "balanced" ? "selected" : ""}>● Balanced</option>
+            <option value="strict" ${signalMode === "strict" ? "selected" : ""}>🛡 Strict</option>
+          </select>
+          <select id="sdTfSel" style="width:92px">
             <option value="5m" ${timeframe === "5m" ? "selected" : ""}>5 Min</option>
             <option value="15m" ${timeframe === "15m" ? "selected" : ""}>15 Min</option>
             <option value="30m" ${timeframe === "30m" ? "selected" : ""}>30 Min</option>
@@ -133,15 +139,18 @@ export async function renderDashboard(container, ctx, params = {}) {
         </div>
       </div>
 
-      <!-- 5. Gann Levels & Option Trade Management -->
+      <!-- 5. Pivot Points & Option Trade Management -->
       <div class="grid grid-2" style="margin-bottom:14px">
         <div class="sd-card" style="margin-bottom:0">
-          <h3 class="card-title mb-12">Gann Levels</h3>
+          <h3 class="card-title mb-12">Daily Pivot &amp; Gann Levels</h3>
           <table class="sd-kv">
-            <tr><td style="color:#ff667c">Resistance 2</td><td id="sdGannR2">Waiting</td></tr>
-            <tr><td style="color:#ff667c">Resistance 1</td><td id="sdGannR1">Waiting</td></tr>
-            <tr><td style="color:#35df9a">Support 1</td><td id="sdGannS1">Waiting</td></tr>
-            <tr><td style="color:#35df9a">Support 2</td><td id="sdGannS2">Waiting</td></tr>
+            <tr><td style="color:#ff667c">Pivot R2</td><td id="sdPivR2">Waiting</td></tr>
+            <tr><td style="color:#ff667c">Pivot R1</td><td id="sdPivR1">Waiting</td></tr>
+            <tr><td style="color:#ffca62"><b>Pivot Point (P)</b></td><td id="sdPivP" style="color:#ffca62">Waiting</td></tr>
+            <tr><td style="color:#35df9a">Pivot S1</td><td id="sdPivS1">Waiting</td></tr>
+            <tr><td style="color:#35df9a">Pivot S2</td><td id="sdPivS2">Waiting</td></tr>
+            <tr><td class="text-muted">Gann R1 (ATR)</td><td id="sdGannR1">Waiting</td></tr>
+            <tr><td class="text-muted">Gann S1 (ATR)</td><td id="sdGannS1">Waiting</td></tr>
           </table>
         </div>
 
@@ -208,7 +217,7 @@ export async function renderDashboard(container, ctx, params = {}) {
     });
 
     const isCrypto = ["BTCINR", "ETHINR", "SOLINR", "XRPINR", "DOGEINR"].includes(activeMarket);
-    const isOpt = ["NIFTY50", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY"].includes(activeMarket);
+    const isOpt = ["NIFTY50", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "SENSEX"].includes(activeMarket);
     const optCard = container.querySelector("#sdOptionCard");
     if (optCard) optCard.style.display = isOpt ? "block" : "none";
     const chainBtn = container.querySelector("#sdOpenChainBtn");
@@ -239,7 +248,7 @@ export async function renderDashboard(container, ctx, params = {}) {
     container.querySelector("#sdBearCard")?.classList.remove("is-bear-active");
     setT("sdVerdict", `WAIT — ${errMsg || "Market data unavailable"}`, "sd-verdict");
     setT("sdRuleSummary", "Waiting for data", "badge badge-muted");
-    ["sdEma9", "sdEma21", "sdEma50", "sdRsi", "sdVwap", "sdVol", "sdAvgVol", "sdGannR2", "sdGannR1", "sdGannS1", "sdGannS2"]
+    ["sdEma9", "sdEma21", "sdEma50", "sdRsi", "sdVwap", "sdVol", "sdAvgVol", "sdPivR2", "sdPivR1", "sdPivP", "sdPivS1", "sdPivS2", "sdGannR1", "sdGannS1"]
       .forEach((id) => setT(id, "Unavailable"));
     setT("sdVolOk", "NOT CONFIRMED");
     resetPlanToWait();
@@ -322,7 +331,7 @@ export async function renderDashboard(container, ctx, params = {}) {
     loadPaperMini();
 
     try {
-      const data = await apiFetch(`/api/indicators?market=${encodeURIComponent(activeMarket)}&timeframe=${timeframe}`);
+      const data = await apiFetch(`/api/indicators?market=${encodeURIComponent(activeMarket)}&timeframe=${timeframe}&mode=${signalMode}`);
       if (!ctx.isActive()) return;
       lastData = data;
 
@@ -354,12 +363,16 @@ export async function renderDashboard(container, ctx, params = {}) {
         data.hasVolume ? (data.volumeConfirmed ? "CONFIRMED" : "NOT CONFIRMED") : "N/A (Index)"
       );
 
-      // Gann levels
+      // Daily Pivot Points & ATR-scaled Gann levels
+      const pv = data.pivots || {};
+      setT("sdPivR2", fmtInr(pv.r2));
+      setT("sdPivR1", fmtInr(pv.r1));
+      setT("sdPivP", fmtInr(pv.pivot));
+      setT("sdPivS1", fmtInr(pv.s1));
+      setT("sdPivS2", fmtInr(pv.s2));
       const g = data.gann || {};
-      setT("sdGannR2", fmtInr(g.resistance2));
       setT("sdGannR1", fmtInr(g.resistance1));
       setT("sdGannS1", fmtInr(g.support1));
-      setT("sdGannS2", fmtInr(g.support2));
 
       // Clear bullish vs bearish signal cards
       const bullCard = container.querySelector("#sdBullCard");
@@ -374,7 +387,7 @@ export async function renderDashboard(container, ctx, params = {}) {
         setT("sdBullStatus", data.signal);
         setT("sdBearStatus", "WAIT");
         bullCard?.classList.add("is-bull-active");
-        setT("sdVerdict", `Signal detected: ${data.signal} (Score +${data.score})`, "sd-verdict bull");
+        setT("sdVerdict", `${data.signal} (Score +${data.score} • ${signalMode.toUpperCase()}): ${data.reason || ""}`, "sd-verdict bull");
         const tp = data.tradePlan || {};
         setT("sdPlanBadge", data.signal, "badge badge-green");
         setT("sdPlanEntry", fmtInr(tp.entryPrice));
@@ -387,7 +400,7 @@ export async function renderDashboard(container, ctx, params = {}) {
         setT("sdBullStatus", "WAIT");
         setT("sdBearStatus", data.signal);
         bearCard?.classList.add("is-bear-active");
-        setT("sdVerdict", `Signal detected: ${data.signal} (Score ${data.score})`, "sd-verdict bear");
+        setT("sdVerdict", `${data.signal} (Score ${data.score} • ${signalMode.toUpperCase()}): ${data.reason || ""}`, "sd-verdict bear");
         const tp = data.tradePlan || {};
         setT("sdPlanBadge", data.signal, "badge badge-red");
         setT("sdPlanEntry", fmtInr(tp.entryPrice));
@@ -399,23 +412,18 @@ export async function renderDashboard(container, ctx, params = {}) {
       } else {
         setT("sdBullStatus", "WAIT");
         setT("sdBearStatus", "WAIT");
-        const biasNote = data.bias === "BULLISH_LEAN"
-          ? "Leaning bullish, but not all rules confirmed yet."
-          : data.bias === "BEARISH_LEAN"
-            ? "Leaning bearish, but not all rules confirmed yet."
-            : "Market is neutral / mixed.";
-        setT("sdVerdict", data.fresh ? `No confirmed signal. WAIT. (${biasNote})` : "WAIT — Market is closed or data is stale.", "sd-verdict");
+        setT("sdVerdict", `WAIT (Score ${data.score > 0 ? "+" : ""}${data.score} • ${signalMode.toUpperCase()}): ${data.reason || "No confirmed setup yet."}`, "sd-verdict");
         resetPlanToWait();
       }
 
-      // 5-Point Simple Rule Checklist
+      // 5-Point Simple Rule Checklist (matches what actually triggers signals!)
       const ch = data.checks || {};
       const checks = [
-        { name: "EMA 9/21/50", state: ch.emaBullish ? "BULL ✓" : ch.emaBearish ? "BEAR ✓" : "WAIT", cls: ch.emaBullish ? "ok-bull" : ch.emaBearish ? "ok-bear" : "" },
-        { name: "RSI 14", state: ch.rsiBullish ? ">55 BULL" : ch.rsiBearish ? "<45 BEAR" : `${fmtNum(data.rsi14, 0)} WAIT`, cls: ch.rsiBullish ? "ok-bull" : ch.rsiBearish ? "ok-bear" : "" },
-        { name: "VWAP", state: data.vwap === null ? "N/A" : ch.vwapBullish ? "ABOVE ✓" : "BELOW ✓", cls: data.vwap === null ? "na" : ch.vwapBullish ? "ok-bull" : "ok-bear" },
-        { name: "GANN", state: ch.gannBullish ? "> R1 ✓" : ch.gannBearish ? "< S1 ✓" : "INSIDE", cls: ch.gannBullish ? "ok-bull" : ch.gannBearish ? "ok-bear" : "" },
-        { name: "VOLUME", state: !data.hasVolume ? "N/A" : ch.volumeConfirmed ? "HIGH ✓" : "LOW", cls: !data.hasVolume ? "na" : ch.volumeConfirmed ? (data.score >= 0 ? "ok-bull" : "ok-bear") : "" }
+        { name: "PRICE vs EMA", state: (ch.priceAboveEma9 && ch.priceAboveEma21) ? "ABOVE ✓" : (ch.priceBelowEma9 && ch.priceBelowEma21) ? "BELOW ✓" : "MIXED", cls: (ch.priceAboveEma9 && ch.priceAboveEma21) ? "ok-bull" : (ch.priceBelowEma9 && ch.priceBelowEma21) ? "ok-bear" : "" },
+        { name: "RSI 14", state: ch.rsiBullish ? `${fmtNum(data.rsi14, 0)} BULL` : ch.rsiBearish ? `${fmtNum(data.rsi14, 0)} BEAR` : `${fmtNum(data.rsi14, 0)} FLAT`, cls: ch.rsiBullish ? "ok-bull" : ch.rsiBearish ? "ok-bear" : "" },
+        { name: "SUPERTREND", state: ch.supertrendBullish ? "UP ✓" : ch.supertrendBearish ? "DOWN ✓" : "WAIT", cls: ch.supertrendBullish ? "ok-bull" : ch.supertrendBearish ? "ok-bear" : "" },
+        { name: "MACD", state: ch.macdBullish ? "BULL ✓" : ch.macdBearish ? "BEAR ✓" : "FLAT", cls: ch.macdBullish ? "ok-bull" : ch.macdBearish ? "ok-bear" : "" },
+        { name: data.vwap !== null ? "VWAP" : "PIVOT P", state: data.vwap !== null ? (ch.vwapBullish ? "ABOVE ✓" : "BELOW ✓") : (ch.pivotBullish ? "ABOVE ✓" : ch.pivotBearish ? "BELOW ✓" : "N/A"), cls: data.vwap !== null ? (ch.vwapBullish ? "ok-bull" : "ok-bear") : (ch.pivotBullish ? "ok-bull" : ch.pivotBearish ? "ok-bear" : "na") }
       ];
 
       const bullCount = checks.filter((c) => c.cls === "ok-bull").length;
@@ -471,6 +479,11 @@ export async function renderDashboard(container, ctx, params = {}) {
       resetOptionPlan();
       loadDashboard();
     });
+  });
+
+  container.querySelector("#sdModeSel")?.addEventListener("change", (e) => {
+    signalMode = e.target.value;
+    loadDashboard();
   });
 
   container.querySelector("#sdTfSel")?.addEventListener("change", (e) => {
