@@ -92,6 +92,22 @@ function pushAlertHistory(state, { market, eventType, message }) {
   state.alertHistory = state.alertHistory.slice(0, 100);
 }
 
+async function fetchTradeLivePrice(trade) {
+  // Option contracts carry NSE_FO|... or BSE_FO|... keys — fetch REAL option premium LTP!
+  const key = String(trade.instrument_key || "");
+  if (key.startsWith("NSE_FO|") || key.startsWith("BSE_FO|")) {
+    const res = await fetch(`/api/option-ltp?instrument_key=${encodeURIComponent(key)}`, { cache: "no-store" });
+    const data = await res.json();
+    const quote = Object.values(data.data || {})[0];
+    const ltp = Number(quote?.last_price);
+    if (!res.ok || !data.connected || !Number.isFinite(ltp) || ltp <= 0) {
+      throw new Error(data.error || `Live option premium unavailable for ${trade.symbol || key}`);
+    }
+    return ltp;
+  }
+  return await fetchLivePriceDirect(trade.market);
+}
+
 async function fetchLivePriceDirect(market) {
   const res = await fetch(`/api/live-price?market=${encodeURIComponent(market)}`, { cache: "no-store" });
   const data = await res.json();
@@ -301,7 +317,7 @@ export async function handleLocalRequest(path, options = {}) {
     }
 
     const entryFee = round2(allocation * (feeBps / 10000));
-    const quantity = allocation / price;
+    const quantity = Number(body.quantity) > 0 ? Number(body.quantity) : (allocation / price);
     const tradeId = state.nextTradeId++;
     const now = new Date().toISOString();
 
@@ -375,7 +391,7 @@ export async function handleLocalRequest(path, options = {}) {
     if (!trade) throw makeErr("Open paper trade not found", 404);
     const exitPrice = Number(body.exitPrice) > 0
       ? Number(body.exitPrice)
-      : await fetchLivePriceDirect(trade.market);
+      : await fetchTradeLivePrice(trade);
     const res = closeTradeInState(state, trade, exitPrice, body.reason || "MANUAL", feeBps);
     pushAlertHistory(state, {
       market: trade.market,
@@ -413,7 +429,7 @@ export async function handleLocalRequest(path, options = {}) {
     const updated = [];
     for (const t of openTrades) {
       let price;
-      try { price = await fetchLivePriceDirect(t.market); } catch { continue; }
+      try { price = await fetchTradeLivePrice(t); } catch { continue; }
       const isBuy = t.side === "BUY";
       t.highest_price = Math.max(Number(t.highest_price || t.entry_price), price);
       t.lowest_price = Math.min(Number(t.lowest_price || t.entry_price), price);

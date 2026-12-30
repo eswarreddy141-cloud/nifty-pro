@@ -176,12 +176,17 @@ export async function renderDashboard(container, ctx, params = {}) {
           </div>
           <table class="sd-kv">
             <tr><td>Option Symbol</td><td id="sdOptSym" style="font-size:11px">—</td></tr>
+            <tr><td>Lot Size / Capital</td><td id="sdOptLot">—</td></tr>
             <tr><td>Entry Price</td><td id="sdOptEntry">WAIT</td></tr>
-            <tr><td style="color:#ff667c">Stop Loss (-10%)</td><td id="sdOptSl" style="color:#ff667c">WAIT</td></tr>
-            <tr><td style="color:#35df9a">Target 1 (+20%)</td><td id="sdOptT1" style="color:#35df9a">WAIT</td></tr>
-            <tr><td style="color:#35df9a">Target 2 (+40%)</td><td id="sdOptT2" style="color:#35df9a">WAIT</td></tr>
-            <tr><td style="color:#35df9a">Target 3 (+60%)</td><td id="sdOptT3" style="color:#35df9a">WAIT</td></tr>
+            <tr><td style="color:#ff667c">Stop Loss (-12%)</td><td id="sdOptSl" style="color:#ff667c">WAIT</td></tr>
+            <tr><td style="color:#35df9a">Target 1 (+18%)</td><td id="sdOptT1" style="color:#35df9a">WAIT</td></tr>
+            <tr><td style="color:#35df9a">Target 2 (+35%)</td><td id="sdOptT2" style="color:#35df9a">WAIT</td></tr>
+            <tr><td style="color:#35df9a">Target 3 (+55%)</td><td id="sdOptT3" style="color:#35df9a">WAIT</td></tr>
           </table>
+          <div class="grid grid-2 mt-12" style="gap:8px">
+            <button class="btn btn-green btn-sm" id="sdBuyCeBtn">Paper BUY CE</button>
+            <button class="btn btn-red btn-sm" id="sdBuyPeBtn">Paper BUY PE</button>
+          </div>
         </div>
       </div>
 
@@ -235,6 +240,7 @@ export async function renderDashboard(container, ctx, params = {}) {
 
   function resetOptionPlan() {
     setT("sdOptSym", "—");
+    setT("sdOptLot", "—");
     ["sdOptEntry", "sdOptSl", "sdOptT1", "sdOptT2", "sdOptT3"].forEach((id) => setT(id, "WAIT"));
     lastOption = null;
   }
@@ -269,14 +275,14 @@ export async function renderDashboard(container, ctx, params = {}) {
   }
 
   async function loadOptionPlan(autoType = null) {
-    if (!ctx.isActive()) return;
-    const isOpt = ["NIFTY50", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY"].includes(activeMarket);
-    if (!isOpt) return;
+    if (!ctx.isActive()) return null;
+    const isOpt = ["NIFTY50", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "SENSEX"].includes(activeMarket);
+    if (!isOpt) return null;
 
     const typeSel = container.querySelector("#sdOptType");
     const expSel = container.querySelector("#sdOptExpiry");
     const strikeIn = container.querySelector("#sdOptStrike");
-    if (!typeSel || !expSel || !strikeIn) return;
+    if (!typeSel || !expSel || !strikeIn) return null;
 
     if (autoType) typeSel.value = autoType;
     const optType = typeSel.value || "CE";
@@ -287,7 +293,7 @@ export async function renderDashboard(container, ctx, params = {}) {
     setT("sdOptSym", "Loading...");
     try {
       const data = await apiFetch(`/api/auto-option?${qs.toString()}`);
-      if (!ctx.isActive()) return;
+      if (!ctx.isActive()) return null;
       lastOption = data;
 
       if (Array.isArray(data.availableExpiries) && data.availableExpiries.length) {
@@ -298,16 +304,66 @@ export async function renderDashboard(container, ctx, params = {}) {
       if (!strikeIn.value) strikeIn.placeholder = `ATM: ${data.strike}`;
 
       const p = data.tradePlan || {};
+      const lotSize = Number(data.lotSize || p.lotSize || 1);
+      const capPerLot = Number(p.capitalPerLot || (Number(data.premium || 0) * lotSize));
       setT("sdOptSym", data.tradingSymbol || `${activeMarket} ${data.strike} ${optType}`);
+      setT("sdOptLot", `${lotSize} qty ≈ ${fmtInr(capPerLot)}`);
       setT("sdOptEntry", fmtInr(p.entryPrice));
       setT("sdOptSl", fmtInr(p.stopLoss));
       setT("sdOptT1", fmtInr(p.target1));
       setT("sdOptT2", fmtInr(p.target2));
       setT("sdOptT3", fmtInr(p.target3));
+      return data;
     } catch (err) {
-      if (!ctx.isActive()) return;
+      if (!ctx.isActive()) return null;
       resetOptionPlan();
       setT("sdOptSym", err.message || "Unavailable");
+      return null;
+    }
+  }
+
+  async function paperBuyOption(optType) {
+    if (!ctx.ensureAuth()) return;
+    const btn = container.querySelector(optType === "CE" ? "#sdBuyCeBtn" : "#sdBuyPeBtn");
+    if (btn) btn.disabled = true;
+    try {
+      // Reuse loaded option if it matches requested type & current market, otherwise fetch fresh ATM option
+      let opt = lastOption && lastOption.market === activeMarket && lastOption.optionType === optType
+        ? lastOption
+        : await loadOptionPlan(optType);
+      if (!opt || !opt.instrumentKey || !Number.isFinite(Number(opt.premium))) {
+        throw new Error(`Could not load live ${activeMarket} ${optType} option premium`);
+      }
+
+      const p = opt.tradePlan || {};
+      const lotSize = Number(opt.lotSize || p.lotSize || 1);
+      const premium = Number(opt.premium);
+      const allocation = Number(p.capitalPerLot || (premium * lotSize));
+      const res = await apiFetch("/api/paper-entry", {
+        method: "POST",
+        body: {
+          market: activeMarket,
+          timeframe,
+          mode: "manual",
+          side: "BUY",
+          symbol: opt.tradingSymbol || `${activeMarket} ${opt.strike} ${optType}`,
+          instrumentKey: opt.instrumentKey,
+          entryPrice: premium,
+          quantity: lotSize,
+          allocation,
+          stopLoss: p.stopLoss,
+          target1: p.target1,
+          target2: p.target2,
+          target3: p.target3,
+          allowDuplicate: true
+        }
+      });
+      showToast(`Paper BUY ${opt.tradingSymbol} (${lotSize} qty @ ${fmtInr(premium)}) opened (#${res.tradeId})`, "success");
+      loadPaperMini();
+    } catch (err) {
+      showToast(err.message, "error");
+    } finally {
+      if (btn) btn.disabled = false;
     }
   }
 
@@ -499,8 +555,11 @@ export async function renderDashboard(container, ctx, params = {}) {
   container.querySelector("#sdLoadOptBtn")?.addEventListener("click", () => loadOptionPlan());
   container.querySelector("#sdOptType")?.addEventListener("change", () => loadOptionPlan());
   container.querySelector("#sdOptExpiry")?.addEventListener("change", () => loadOptionPlan());
+  container.querySelector("#sdOptStrike")?.addEventListener("change", () => loadOptionPlan());
   container.querySelector("#sdPaperBuyBtn")?.addEventListener("click", () => quickPaper("BUY"));
   container.querySelector("#sdPaperSellBtn")?.addEventListener("click", () => quickPaper("SELL"));
+  container.querySelector("#sdBuyCeBtn")?.addEventListener("click", () => paperBuyOption("CE"));
+  container.querySelector("#sdBuyPeBtn")?.addEventListener("click", () => paperBuyOption("PE"));
   container.querySelector("#sdOpenChartBtn")?.addEventListener("click", () => ctx.navigate("chart", { market: activeMarket, timeframe }));
   container.querySelector("#sdOpenChainBtn")?.addEventListener("click", () => ctx.navigate("options", { market: activeMarket }));
   container.querySelectorAll("[data-go]").forEach((btn) => {
