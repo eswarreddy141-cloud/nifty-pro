@@ -7,6 +7,10 @@ import { renderEquityCurve } from "../charts.js";
 
 export async function renderPaperView(container, ctx) {
   let activeTab = "positions";
+  let currentOpenTrades = [];
+  let baseAccountData = null;
+  let pnlInFlight = false;
+  let pnlBackoffUntil = 0;
 
   container.innerHTML = `
     <div class="page-header">
@@ -22,9 +26,9 @@ export async function renderPaperView(container, ctx) {
     </div>
 
     <div class="grid grid-4 mb-12">
-      <div class="kpi-card"><div class="kpi-label">Equity</div><div class="kpi-value" id="ppEquity">—</div><div class="kpi-sub" id="ppRet">Return: —</div></div>
+      <div class="kpi-card"><div class="kpi-label">Live Equity</div><div class="kpi-value" id="ppEquity">—</div><div class="kpi-sub" id="ppRet">Return: —</div></div>
       <div class="kpi-card"><div class="kpi-label">Available Cash</div><div class="kpi-value" id="ppCash">—</div><div class="kpi-sub" id="ppAlloc">Allocated: —</div></div>
-      <div class="kpi-card"><div class="kpi-label">Realized P&amp;L</div><div class="kpi-value" id="ppPnl">—</div><div class="kpi-sub" id="ppFees">Fees: —</div></div>
+      <div class="kpi-card"><div class="kpi-label">Live Unrealized P&amp;L</div><div class="kpi-value" id="ppUnrealized">—</div><div class="kpi-sub" id="ppRealizedSub">Realized: —</div></div>
       <div class="kpi-card"><div class="kpi-label">Win Rate / Closed</div><div class="kpi-value" id="ppWin">—</div><div class="kpi-sub" id="ppCounts">Open: 0 | Closed: 0</div></div>
     </div>
 
@@ -43,22 +47,165 @@ export async function renderPaperView(container, ctx) {
       if (!ctx.isActive()) return null;
       const a = data.account || {};
       const s = data.summary || {};
-      container.querySelector("#ppEquity").textContent = fmtInr(s.equity);
+      baseAccountData = data;
+      currentOpenTrades = data.openTrades || [];
+
+      const eqEl = container.querySelector("#ppEquity");
+      if (eqEl) eqEl.textContent = fmtInr(s.equity);
       const rEl = container.querySelector("#ppRet");
-      rEl.textContent = `Return: ${s.totalReturnPct >= 0 ? "+" : ""}${s.totalReturnPct}%`;
-      rEl.className = `kpi-sub ${s.totalReturnPct >= 0 ? "text-green" : "text-red"}`;
-      container.querySelector("#ppCash").textContent = fmtInr(a.available_capital);
-      container.querySelector("#ppAlloc").textContent = `Allocated: ${fmtInr(s.allocatedInOpen)}`;
-      const pEl = container.querySelector("#ppPnl");
-      pEl.textContent = fmtInr(s.totalRealizedPnl);
-      pEl.className = `kpi-value ${s.totalRealizedPnl >= 0 ? "text-green" : "text-red"}`;
-      container.querySelector("#ppFees").textContent = `Fees: ${fmtInr(s.totalFees)}`;
-      container.querySelector("#ppWin").textContent = `${s.winRate}%`;
-      container.querySelector("#ppCounts").textContent = `Open: ${s.openCount} | Closed: ${s.totalClosed}`;
+      if (rEl) {
+        rEl.textContent = `Return: ${s.totalReturnPct >= 0 ? "+" : ""}${s.totalReturnPct}%`;
+        rEl.className = `kpi-sub ${s.totalReturnPct >= 0 ? "text-green" : "text-red"}`;
+      }
+      const cashEl = container.querySelector("#ppCash");
+      if (cashEl) cashEl.textContent = fmtInr(a.available_capital);
+      const allocEl = container.querySelector("#ppAlloc");
+      if (allocEl) allocEl.textContent = `Allocated: ${fmtInr(s.allocatedInOpen)}`;
+      const unEl = container.querySelector("#ppUnrealized");
+      if (unEl && currentOpenTrades.length === 0) {
+        unEl.textContent = fmtInr(0);
+        unEl.className = "kpi-value";
+      }
+      const realSub = container.querySelector("#ppRealizedSub");
+      if (realSub) {
+        realSub.textContent = `Realized: ${fmtInr(s.totalRealizedPnl)} • Fees: ${fmtInr(s.totalFees)}`;
+        realSub.className = `kpi-sub ${s.totalRealizedPnl >= 0 ? "text-green" : "text-red"}`;
+      }
+      const winEl = container.querySelector("#ppWin");
+      if (winEl) winEl.textContent = `${s.winRate}%`;
+      const cntEl = container.querySelector("#ppCounts");
+      if (cntEl) cntEl.textContent = `Open: ${s.openCount} | Closed: ${s.totalClosed}`;
       return data;
     } catch (err) {
       showToast(err.message, "error");
       return null;
+    }
+  }
+
+  function isOptionTrade(t) {
+    const k = String(t?.instrument_key || "");
+    return k.startsWith("NSE_FO|") || k.startsWith("BSE_FO|");
+  }
+
+  function fmtQty(qty) {
+    const n = Number(qty);
+    if (!Number.isFinite(n)) return "—";
+    return Number.isInteger(n) ? String(n) : fmtNum(n, 4);
+  }
+
+  async function refreshLivePnl() {
+    if (!ctx.isActive() || document.hidden || pnlInFlight || Date.now() < pnlBackoffUntil) return;
+    if (!currentOpenTrades.length) return;
+    pnlInFlight = true;
+
+    try {
+      const priceMap = {}; // tradeId -> live price
+      const optTrades = currentOpenTrades.filter(isOptionTrade);
+      const nonOptTrades = currentOpenTrades.filter((t) => !isOptionTrade(t));
+
+      // 1 batched request for all underlying/crypto open positions
+      if (nonOptTrades.length) {
+        const mkts = [...new Set(nonOptTrades.map((t) => t.market))];
+        try {
+          const batch = await apiFetch(`/api/live-prices?markets=${encodeURIComponent(mkts.join(","))}`);
+          for (const t of nonOptTrades) {
+            const p = Number(batch?.prices?.[t.market]?.price);
+            if (Number.isFinite(p) && p > 0) priceMap[t.id] = p;
+          }
+        } catch (err) {
+          if (err?.status === 429) {
+            pnlBackoffUntil = Date.now() + Number(err.data?.retryAfterSeconds || 30) * 1000;
+          }
+        }
+      }
+
+      // Unique option keys -> cached /api/option-ltp lookups
+      const uniqueOptKeys = [...new Set(optTrades.map((t) => t.instrument_key))];
+      const optLtpByKey = {};
+      await Promise.all(
+        uniqueOptKeys.map(async (key) => {
+          try {
+            const r = await apiFetch(`/api/option-ltp?instrument_key=${encodeURIComponent(key)}`);
+            const q = Object.values(r?.data || {})[0];
+            const p = Number(q?.last_price);
+            if (Number.isFinite(p) && p > 0) optLtpByKey[key] = p;
+          } catch (err) {
+            if (err?.status === 429) {
+              pnlBackoffUntil = Date.now() + Number(err.data?.retryAfterSeconds || 30) * 1000;
+            }
+          }
+        })
+      );
+      for (const t of optTrades) {
+        if (optLtpByKey[t.instrument_key]) priceMap[t.id] = optLtpByKey[t.instrument_key];
+      }
+
+      if (!ctx.isActive()) return;
+
+      let totalUnrealized = 0;
+      let totalAllocWithPrice = 0;
+      let pricedCount = 0;
+
+      for (const t of currentOpenTrades) {
+        const ltp = priceMap[t.id];
+        const ltpEl = container.querySelector(`#pp-ltp-${t.id}`);
+        const pnlEl = container.querySelector(`#pp-pnl-${t.id}`);
+        if (!Number.isFinite(ltp)) {
+          if (ltpEl) ltpEl.textContent = "—";
+          continue;
+        }
+        const entry = Number(t.entry_price);
+        const qty = Number(t.quantity);
+        const alloc = Number(t.allocated_capital || 0);
+        const pnl = t.side === "BUY" ? (ltp - entry) * qty : (entry - ltp) * qty;
+        const pnlPct = alloc > 0 ? (pnl / alloc) * 100 : 0;
+
+        totalUnrealized += pnl;
+        totalAllocWithPrice += alloc;
+        pricedCount++;
+
+        const cls = pnl >= 0 ? "text-green" : "text-red";
+        const sign = pnl >= 0 ? "+" : "";
+        if (ltpEl) ltpEl.textContent = fmtInr(ltp);
+        if (pnlEl) {
+          pnlEl.className = `num ${cls}`;
+          pnlEl.innerHTML = `<b>${sign}${fmtInr(pnl)}</b><br><small>${sign}${pnlPct.toFixed(2)}%</small>`;
+        }
+      }
+
+      if (pricedCount > 0) {
+        const sign = totalUnrealized >= 0 ? "+" : "";
+        const cls = totalUnrealized >= 0 ? "text-green" : "text-red";
+        const totalPct = totalAllocWithPrice > 0 ? (totalUnrealized / totalAllocWithPrice) * 100 : 0;
+
+        const unEl = container.querySelector("#ppUnrealized");
+        if (unEl) {
+          unEl.textContent = `${sign}${fmtInr(totalUnrealized)}`;
+          unEl.className = `kpi-value ${cls}`;
+        }
+
+        const liveBadge = container.querySelector("#ppLivePnlBadge");
+        if (liveBadge) {
+          liveBadge.textContent = `Live P&L: ${sign}${fmtInr(totalUnrealized)} (${sign}${totalPct.toFixed(2)}%)`;
+          liveBadge.className = `badge ${totalUnrealized >= 0 ? "badge-green" : "badge-red"}`;
+        }
+
+        if (baseAccountData?.account) {
+          const baseEq = Number(baseAccountData.summary?.equity || baseAccountData.account.available_capital || 0);
+          const initCap = Number(baseAccountData.account.initial_capital || 100000);
+          const liveEq = baseEq + totalUnrealized;
+          const liveRet = initCap > 0 ? ((liveEq - initCap) / initCap) * 100 : 0;
+          const eqEl = container.querySelector("#ppEquity");
+          if (eqEl) eqEl.textContent = fmtInr(liveEq);
+          const retEl = container.querySelector("#ppRet");
+          if (retEl) {
+            retEl.textContent = `Live Return: ${liveRet >= 0 ? "+" : ""}${liveRet.toFixed(2)}%`;
+            retEl.className = `kpi-sub ${liveRet >= 0 ? "text-green" : "text-red"}`;
+          }
+        }
+      }
+    } finally {
+      pnlInFlight = false;
     }
   }
 
@@ -95,24 +242,27 @@ export async function renderPaperView(container, ctx) {
       </div>
 
       <div class="card" style="padding:0;overflow:hidden">
-        <div class="card-header" style="padding:14px 16px 0"><h3 class="card-title">Open Positions (${open.length})</h3></div>
+        <div class="card-header" style="padding:14px 16px 0">
+          <h3 class="card-title">Open Positions (${open.length})</h3>
+          <span class="badge badge-muted" id="ppLivePnlBadge">${open.length ? "Live P&L: Loading..." : "No open trades"}</span>
+        </div>
         <div class="table-wrap">
           <table>
             <thead>
-              <tr><th>ID</th><th>Market</th><th>Side</th><th class="num">Entry</th><th class="num">Qty</th><th class="num">Alloc</th><th class="num">SL (TSL%)</th><th class="num">T1 / T2</th><th>Opened</th><th>Actions</th></tr>
+              <tr><th>ID</th><th>Market</th><th>Side</th><th class="num">Entry</th><th class="num">LTP</th><th class="num">Live P&amp;L</th><th class="num">Qty</th><th class="num">SL (TSL%)</th><th class="num">T1 / T2</th><th>Actions</th></tr>
             </thead>
             <tbody id="ppOpenBody">
               ${open.length ? open.map((t) => `
                 <tr>
                   <td class="mono">#${t.id}</td>
-                  <td><b>${esc(t.market)}</b><br><small class="text-muted">${esc(t.symbol || "")}</small></td>
+                  <td><b>${esc(t.symbol || t.market)}</b><br><small class="text-muted">${esc(t.market)} • ${esc(fmtTimeIST(t.opened_at))}</small></td>
                   <td><span class="badge ${t.side === "BUY" ? "badge-green" : "badge-red"}">${esc(t.side)}</span></td>
                   <td class="num">${fmtInr(t.entry_price)}</td>
-                  <td class="num">${fmtNum(t.quantity, 5)}</td>
-                  <td class="num">${fmtInr(t.allocated_capital)}</td>
+                  <td class="num mono" id="pp-ltp-${t.id}">…</td>
+                  <td class="num" id="pp-pnl-${t.id}"><small class="text-muted">…</small></td>
+                  <td class="num">${fmtQty(t.quantity)}</td>
                   <td class="num text-red">${fmtInr(t.stop_loss)}${t.trailing_sl_pct ? `<br><small class="text-amber">TSL ${t.trailing_sl_pct}%</small>` : ""}</td>
                   <td class="num text-green">${fmtInr(t.target1)}<br><small>${fmtInr(t.target2)}</small></td>
-                  <td><small>${esc(fmtTimeIST(t.opened_at))}</small></td>
                   <td>
                     <div class="btn-group">
                       <button class="btn btn-sm btn-ghost" data-mod="${t.id}">Edit</button>
@@ -125,6 +275,9 @@ export async function renderPaperView(container, ctx) {
         </div>
       </div>
     `;
+
+    // Fetch live unrealized P&L immediately for open trades
+    refreshLivePnl();
 
     host.querySelector("#ppEntryForm").addEventListener("submit", async (e) => {
       e.preventDefault();
@@ -386,4 +539,24 @@ export async function renderPaperView(container, ctx) {
   });
 
   await loadActiveTab();
+
+  // Auto-refresh live unrealized P&L every 15s (pauses when tab is hidden)
+  const pnlTimer = setInterval(() => {
+    if (!ctx.isActive()) return clearInterval(pnlTimer);
+    if (activeTab === "positions") refreshLivePnl();
+  }, 15_000);
+
+  const onVisibility = () => {
+    if (!document.hidden && ctx.isActive() && activeTab === "positions") {
+      refreshLivePnl();
+    }
+  };
+  document.addEventListener("visibilitychange", onVisibility);
+
+  return {
+    cleanup: () => {
+      clearInterval(pnlTimer);
+      document.removeEventListener("visibilitychange", onVisibility);
+    }
+  };
 }
