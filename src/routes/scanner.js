@@ -17,9 +17,8 @@ export async function handleScannerRoutes(request, env, url) {
   if (pathname === "/api/scanner") {
     const tf = resolveTimeframe(searchParams.get("timeframe") || "5m");
     const group = (searchParams.get("group") || "all").toLowerCase();
-    const mode = ["fast", "balanced", "strict"].includes((searchParams.get("mode") || "balanced").toLowerCase())
-      ? searchParams.get("mode").toLowerCase()
-      : "balanced";
+    const rawMode = (searchParams.get("mode") || "balanced").toLowerCase();
+    const mode = ["fast", "balanced", "strict"].includes(rawMode) ? rawMode : "balanced";
     const customList = searchParams.get("markets");
 
     let targets;

@@ -82,16 +82,24 @@ export async function getMarketLatestPrice(env, market) {
   if (!q || !Number.isFinite(Number(q.last_price))) {
     throw new Error(`Price unavailable for ${market.id}`);
   }
-  const prevClose = Number(q.ohlc?.close || 0);
   const ltp = Number(q.last_price);
-  const changePct = prevClose > 0 ? ((ltp - prevClose) / prevClose) * 100 : null;
+  const hasNetChange =
+    q.net_change !== undefined &&
+    q.net_change !== null &&
+    Number.isFinite(Number(q.net_change));
+  const netChange = hasNetChange ? Number(q.net_change) : null;
+  const prevClose = hasNetChange ? ltp - netChange : Number(q.ohlc?.close || 0);
+  const changePct = prevClose > 0
+    ? ((hasNetChange ? netChange : ltp - prevClose) / prevClose) * 100
+    : null;
   return {
     price: ltp,
+    netChange: netChange !== null ? roundTo(netChange, 2) : null,
     change24hPct: changePct !== null ? roundTo(changePct, 2) : null,
     high: Number(q.ohlc?.high || ltp),
     low: Number(q.ohlc?.low || ltp),
     open: Number(q.ohlc?.open || ltp),
-    prevClose: prevClose || null,
+    prevClose: prevClose > 0 ? roundTo(prevClose, 2) : null,
     volume: Number(q.volume || 0),
     timestamp: Date.now()
   };
@@ -230,16 +238,35 @@ export async function handleMarketRoutes(request, env, url) {
   // ---- /api/nifty-future (dynamic futures search for NIFTY / BANKNIFTY / FINNIFTY) ----
   if (pathname === "/api/nifty-future") {
     const query = (searchParams.get("query") || "NIFTY").toUpperCase();
+    const requestedExpiry = searchParams.get("expiry") || null;
     try {
-      const [searchRes, resolved] = await Promise.all([
-        searchUpstoxFutures(env, query),
+      const today = formatDateIST();
+      let expiryUsed = requestedExpiry || "current_month";
+      let [searchRes, resolved] = await Promise.all([
+        searchUpstoxFutures(env, query, expiryUsed),
         resolveCurrentFuture(env, query).catch(() => null)
       ]);
+
+      // After monthly expiry, current_month returns empty/expired contracts — auto-roll to next_month
+      const activeItems = (searchRes.data || []).filter((item) => {
+        const exp = String(item.expiry || "").slice(0, 10);
+        return !exp || exp >= today;
+      });
+      if (!requestedExpiry && activeItems.length === 0) {
+        expiryUsed = "next_month";
+        searchRes = await searchUpstoxFutures(env, query, expiryUsed);
+      }
+
+      const finalData = (searchRes.data || []).length > 0
+        ? searchRes.data
+        : (resolved ? [resolved] : []);
+
       return json({
         connected: true,
         statusCode: 200,
+        expiryUsed,
         activeContract: resolved,
-        data: searchRes.data,
+        data: finalData,
         meta_data: searchRes.meta
       }, { cacheSeconds: 300, request });
     } catch (err) {
@@ -344,9 +371,8 @@ export async function handleMarketRoutes(request, env, url) {
     const tf = resolveTimeframe(searchParams.get("timeframe") || "5m");
     const includeSeries = searchParams.get("series") === "true" || searchParams.get("series") === "1";
     const completedOnly = searchParams.get("completed") !== "false";
-    const mode = ["fast", "balanced", "strict"].includes((searchParams.get("mode") || "balanced").toLowerCase())
-      ? searchParams.get("mode").toLowerCase()
-      : "balanced";
+    const rawMode = (searchParams.get("mode") || "balanced").toLowerCase();
+    const mode = ["fast", "balanced", "strict"].includes(rawMode) ? rawMode : "balanced";
     const sourcePref = searchParams.get("source") || (market.supportsFutures ? "futures" : "spot");
 
     const cacheKey = `${url.origin}/api/indicators?m=${market.id}&tf=${tf.id}&s=${includeSeries ? 1 : 0}&c=${completedOnly ? 1 : 0}&src=${sourcePref}&mode=${mode}`;
