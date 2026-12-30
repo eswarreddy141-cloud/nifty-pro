@@ -62,7 +62,7 @@ export async function renderLiveView(container, ctx, params = {}) {
       <div class="card">
         <h3 class="card-title mb-12">Safety Limits &amp; Account</h3>
         <table class="kv-table" id="lvStatusTable">
-          <tr><td>Admin Auth</td><td id="lsAuth">—</td></tr>
+          <tr><td>Mode</td><td id="lsAuth">Personal (Single User)</td></tr>
           <tr><td>Upstox Token</td><td id="lsToken">—</td></tr>
           <tr><td>ENV: LIVE_TRADING_ENABLED</td><td id="lsEnv">—</td></tr>
           <tr><td>Terminal Armed Switch</td><td id="lsArmed">—</td></tr>
@@ -83,7 +83,7 @@ export async function renderLiveView(container, ctx, params = {}) {
       <div class="table-wrap">
         <table>
           <thead><tr><th>Time</th><th>Symbol / Key</th><th>Side</th><th>Type</th><th class="num">Qty</th><th class="num">Est Value</th><th>Mode</th><th>Status</th><th>Broker ID</th></tr></thead>
-          <tbody id="lvAuditBody"><tr><td colspan="9" class="center text-muted">Unlock admin key to load live execution data.</td></tr></tbody>
+          <tbody id="lvAuditBody"><tr><td colspan="9" class="center text-muted">Loading live execution status...</td></tr></tbody>
         </table>
       </div>
     </div>
@@ -101,13 +101,6 @@ export async function renderLiveView(container, ctx, params = {}) {
   });
 
   async function loadLive() {
-    if (!ctx.hasAuth()) {
-      container.querySelector("#lvBanner").className = "banner banner-warn";
-      container.querySelector("#lvBanner").innerHTML = `<div><b>🔒 Admin Authentication Required</b> — Click "Unlock Admin" in the top bar to access Live Execution controls.</div>`;
-      container.querySelector("#lsAuth").textContent = "LOCKED";
-      return;
-    }
-
     try {
       status = await apiFetch("/api/live/status");
       if (!ctx.isActive()) return;
@@ -120,7 +113,7 @@ export async function renderLiveView(container, ctx, params = {}) {
         banner.innerHTML = `<div><b>🛡 LIVE TRADING LOCKED</b> — Dry-run simulation is active. Real orders require <code>LIVE_TRADING_ENABLED=true</code> AND the Armed switch enabled.</div>`;
       }
 
-      container.querySelector("#lsAuth").textContent = "UNLOCKED";
+      container.querySelector("#lsAuth").textContent = "OWNER (DIRECT)";
       container.querySelector("#lsToken").textContent = status.upstoxTokenConfigured ? "CONFIGURED" : "MISSING";
       container.querySelector("#lsEnv").textContent = status.envEnabled ? "TRUE" : "FALSE";
       container.querySelector("#lsArmed").textContent = status.armed ? "ARMED" : "DISARMED";

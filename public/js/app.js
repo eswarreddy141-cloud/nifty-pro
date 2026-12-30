@@ -2,7 +2,7 @@
 // NIFTY SMART PRO v2.0 - SPA Router, Store & Global Shell
 // ============================================================
 
-import { apiFetch, fmtInr, getAdminKey, setAdminKey, hasAdminKey, showToast } from "./api.js";
+import { apiFetch, fmtInr, showToast } from "./api.js";
 import { renderDashboard } from "./views/dashboard.js";
 import { renderChartView } from "./views/chart.js";
 import { renderOptionsView } from "./views/options.js";
@@ -37,7 +37,6 @@ const sidebarOverlay = document.getElementById("sidebarOverlay");
 const modalBackdrop = document.getElementById("modalBackdrop");
 const modalTitle = document.getElementById("modalTitle");
 const modalBody = document.getElementById("modalBody");
-const authBtn = document.getElementById("authBtn");
 
 function closeModal() {
   modalBackdrop.classList.remove("open");
@@ -51,78 +50,20 @@ function openModal(title, html, onMount) {
   if (typeof onMount === "function") onMount(modalBody);
 }
 
-function updateAuthButton() {
-  if (hasAdminKey()) {
-    authBtn.textContent = "🔓 Admin Active";
-    authBtn.classList.add("btn-green");
-    authBtn.classList.remove("btn-ghost");
-  } else {
-    authBtn.textContent = "🔒 Unlock Admin";
-    authBtn.classList.remove("btn-green");
-    authBtn.classList.add("btn-ghost");
-  }
-}
-
-function openAuthModal() {
-  openModal(
-    hasAdminKey() ? "Admin Session" : "Unlock Admin Controls",
-    hasAdminKey()
-      ? `
-        <p class="text-muted" style="margin-top:0">Admin key is currently stored in this browser for paper trades, settings, alerts, and guarded live controls.</p>
-        <button class="btn btn-red" id="signOutBtn" style="width:100%">Lock / Clear Admin Key</button>
-      `
-      : `
-        <form id="authForm" class="grid" style="gap:10px">
-          <p class="text-muted" style="margin:0;font-size:12.5px">Enter your Worker <code>PAPER_ADMIN_KEY</code> (or <code>ADMIN_KEY</code>) to unlock trading actions and settings.</p>
-          <label class="field">Admin Key
-            <input name="key" type="password" placeholder="Paste PAPER_ADMIN_KEY" required autofocus>
-          </label>
-          <button class="btn btn-primary" type="submit">Verify &amp; Unlock</button>
-        </form>
-      `,
-    (el) => {
-      el.querySelector("#signOutBtn")?.addEventListener("click", () => {
-        setAdminKey("");
-        updateAuthButton();
-        closeModal();
-        showToast("Admin key cleared", "info");
-      });
-      el.querySelector("#authForm")?.addEventListener("submit", async (e) => {
-        e.preventDefault();
-        const key = new FormData(e.target).get("key").trim();
-        if (!key) return;
-        setAdminKey(key);
-        try {
-          const res = await apiFetch("/api/auth/verify", { method: "POST" });
-          if (res.authenticated) {
-            updateAuthButton();
-            closeModal();
-            showToast("Admin controls unlocked!", "success");
-            navigate(state.view);
-          } else {
-            throw new Error("Invalid key");
-          }
-        } catch (err) {
-          setAdminKey("");
-          updateAuthButton();
-          showToast(err.message || "Authentication failed", "error");
-        }
-      });
-    }
-  );
+// Single-user personal mode: always allow owner actions directly (no login gate).
+function hasAccess() {
+  return true;
 }
 
 function ensureAuth() {
-  if (hasAdminKey()) return true;
-  openAuthModal();
-  return false;
+  return true;
 }
 
 const ctx = {
   get markets() { return state.markets; },
   get activeMarket() { return state.activeMarket; },
   setActiveMarket(m) { state.activeMarket = m; },
-  hasAuth: hasAdminKey,
+  hasAuth: hasAccess,
   ensureAuth,
   openModal,
   closeModal,
@@ -206,14 +147,11 @@ async function refreshTickerTape() {
 }
 
 async function bootstrap() {
-  updateAuthButton();
-
   // Wire global UI events
-  document.getElementById("modalCloseBtn").addEventListener("click", closeModal);
+  document.getElementById("modalCloseBtn")?.addEventListener("click", closeModal);
   modalBackdrop.addEventListener("click", (e) => {
     if (e.target === modalBackdrop) closeModal();
   });
-  authBtn.addEventListener("click", openAuthModal);
 
   document.getElementById("menuBtn").addEventListener("click", () => {
     sidebar.classList.toggle("open");
