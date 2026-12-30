@@ -103,6 +103,20 @@ export async function renderDashboard(container, ctx, params = {}) {
           <div class="sd-check-pill">GANN<span class="st">—</span></div>
           <div class="sd-check-pill">VOLUME<span class="st">—</span></div>
         </div>
+
+        <!-- Real-Time Order Flow Strip (REAL data only — zero hidden estimates) -->
+        <div class="sd-of-strip" id="sdOrderFlowStrip">
+          <div class="sd-of-head">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+              <span class="sd-of-title">ORDER FLOW</span>
+              <span class="badge badge-muted" id="sdOfBadge">● CHECKING...</span>
+            </div>
+            <button class="btn btn-sm btn-ghost" id="sdOpenOfBtn" style="padding:4px 9px;font-size:11.5px">Order Flow →</button>
+          </div>
+          <div id="sdOfBody" class="sd-of-body">
+            <span class="text-muted" style="font-size:12px">Loading real-time order flow...</span>
+          </div>
+        </div>
       </div>
 
       <!-- 4. Trade Plan & Technical Indicators -->
@@ -367,6 +381,104 @@ export async function renderDashboard(container, ctx, params = {}) {
     }
   }
 
+  function fmtFlowQty(v) {
+    const n = Number(v);
+    if (!Number.isFinite(n)) return "—";
+    const abs = Math.abs(n);
+    if (abs >= 1000) return fmtCompact(n);
+    if (abs >= 1) return n.toFixed(2);
+    if (abs === 0) return "0";
+    return n.toFixed(4);
+  }
+
+  function fmtSignedFlow(v) {
+    const n = Number(v);
+    if (!Number.isFinite(n)) return "—";
+    return `${n > 0 ? "+" : ""}${fmtFlowQty(n)}`;
+  }
+
+  async function loadSignalOrderFlow() {
+    if (!ctx.isActive()) return;
+    const badge = container.querySelector("#sdOfBadge");
+    const body = container.querySelector("#sdOfBody");
+    if (!badge || !body) return;
+
+    try {
+      const data = await apiFetch(
+        `/api/orderflow?market=${encodeURIComponent(activeMarket)}&timeframe=${encodeURIComponent(timeframe)}&bars=24&levels=6&fpBars=6`
+      );
+      if (!ctx.isActive()) return;
+
+      const isRealTrades = data?.dataQuality?.orderFlowDelta === "REAL_EXCHANGE_TRADES";
+      const depth = data?.marketDepth || { available: false };
+      const sum = data?.summary || {};
+      const stats = data?.tradeStats || null;
+
+      if (isRealTrades && stats) {
+        const sigText = String(sum.signal || "NEUTRAL").replace(/_/g, " ");
+        const buyPct = Number(stats.buyPct || 50);
+        const sellPct = Number(stats.sellPct || 50);
+        const dCls = stats.delta > 0 ? "text-green" : stats.delta < 0 ? "text-red" : "";
+        badge.className = `badge ${buyPct >= 54 ? "badge-green" : sellPct >= 54 ? "badge-red" : "badge-amber"}`;
+        badge.textContent = `● REAL TRADES · ${sigText}`;
+
+        const bookLine = depth.available
+          ? `<span>Order Book: <strong class="text-green">${esc(depth.bookBuyPct)}% Bid</strong> / <strong class="text-red">${esc(depth.bookSellPct)}% Ask</strong> (${esc(depth.levelsCaptured || 10)} levels · Spread ${depth.spread !== null ? esc(fmtInr(depth.spread)) : "—"})</span>`
+          : `<span class="text-muted">Order Book: Unavailable</span>`;
+
+        body.innerHTML = `
+          <div class="of-pressure-bar">
+            <div class="of-pressure-buy" style="width:${esc(buyPct)}%"></div>
+            <div class="of-pressure-sell" style="width:${esc(sellPct)}%"></div>
+          </div>
+          <div class="sd-of-metrics">
+            <span>Taker Buy: <strong class="text-green">${esc(buyPct)}%</strong> (${esc(stats.buyTrades)} trades · ${esc(fmtFlowQty(stats.buyVol))})</span>
+            <span>Taker Sell: <strong class="text-red">${esc(sellPct)}%</strong> (${esc(stats.sellTrades)} trades · ${esc(fmtFlowQty(stats.sellVol))})</span>
+            <span>Real Δ: <strong class="${dCls} mono">${esc(fmtSignedFlow(stats.delta))}</strong></span>
+            <span>${esc(stats.tradeCount)} real trades · last ${esc(stats.spanMinutes)}m</span>
+          </div>
+          <div class="sd-of-subline">${bookLine}</div>
+        `;
+      } else if (depth.available) {
+        // NSE Futures / Equity: show ONLY REAL exchange book depth & pending qty (no estimated delta inside Signal Engine)
+        const buyPct = Number(depth.bookBuyPct || 50);
+        const sellPct = Number(depth.bookSellPct || 50);
+        badge.className = `badge ${buyPct >= 54 ? "badge-green" : sellPct >= 54 ? "badge-red" : "badge-amber"}`;
+        badge.textContent = `● REAL BOOK DEPTH`;
+
+        body.innerHTML = `
+          <div class="of-pressure-bar">
+            <div class="of-pressure-buy" style="width:${esc(buyPct)}%"></div>
+            <div class="of-pressure-sell" style="width:${esc(sellPct)}%"></div>
+          </div>
+          <div class="sd-of-metrics">
+            <span>Real Bid Qty: <strong class="text-green">${esc(fmtCompact(depth.totalBuyQty))}</strong> (${esc(buyPct)}%)</span>
+            <span>Real Ask Qty: <strong class="text-red">${esc(fmtCompact(depth.totalSellQty))}</strong> (${esc(sellPct)}%)</span>
+            <span>Spread: <strong class="mono">${depth.spread !== null ? esc(fmtNum(depth.spread, 2)) : "—"}</strong></span>
+            <span>${esc(data.tradingSymbol || activeMarket)}</span>
+          </div>
+          <div class="sd-of-subline text-muted">
+            Executed buy/sell tick delta is not exposed by Upstox REST API (no fake estimate shown here). Needs a live WebSocket V3 feed for real-time NSE trade delta.
+          </div>
+        `;
+      } else {
+        badge.className = "badge badge-muted";
+        badge.textContent = "● NO REAL FEED";
+        body.innerHTML = `
+          <div class="sd-of-subline text-muted">
+            No real-time trade or exchange book depth available for <strong>${esc(data.tradingSymbol || activeMarket)}</strong> right now
+            (spot-only index or NSE market closed). No estimate is shown here so signals stay honest.
+          </div>
+        `;
+      }
+    } catch (err) {
+      if (!ctx.isActive()) return;
+      badge.className = "badge badge-muted";
+      badge.textContent = err?.status === 429 ? "● RATE LIMITED" : "● UNAVAILABLE";
+      body.innerHTML = `<div class="sd-of-subline text-muted">Real-time order flow unavailable: ${esc(err.message)}</div>`;
+    }
+  }
+
   async function loadPaperMini() {
     try {
       const acc = await apiFetch("/api/paper-account");
@@ -386,6 +498,7 @@ export async function renderDashboard(container, ctx, params = {}) {
     setT("sdTfLabel", `Timeframe: ${timeframe}`);
 
     loadPaperMini();
+    loadSignalOrderFlow();
 
     try {
       const data = await apiFetch(`/api/indicators?market=${encodeURIComponent(activeMarket)}&timeframe=${timeframe}&mode=${signalMode}`);
@@ -561,6 +674,7 @@ export async function renderDashboard(container, ctx, params = {}) {
   container.querySelector("#sdBuyCeBtn")?.addEventListener("click", () => paperBuyOption("CE"));
   container.querySelector("#sdBuyPeBtn")?.addEventListener("click", () => paperBuyOption("PE"));
   container.querySelector("#sdOpenChartBtn")?.addEventListener("click", () => ctx.navigate("chart", { market: activeMarket, timeframe }));
+  container.querySelector("#sdOpenOfBtn")?.addEventListener("click", () => ctx.navigate("orderflow", { market: activeMarket, timeframe }));
   container.querySelector("#sdOpenChainBtn")?.addEventListener("click", () => ctx.navigate("options", { market: activeMarket }));
   container.querySelectorAll("[data-go]").forEach((btn) => {
     btn.addEventListener("click", () => ctx.navigate(btn.dataset.go));

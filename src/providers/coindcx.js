@@ -111,3 +111,68 @@ export async function getCoindcxPairLtp(pair = "I-BTC_INR") {
     timestamp: Number(found.timestamp) * 1000
   };
 }
+
+/**
+ * Fetch REAL executed recent trades from CoinDCX public API.
+ * Each trade includes exact price (p), qty (q), timestamp (T), and maker flag (m).
+ * When m === false: buyer was taker (market BUY lifted the ask).
+ * When m === true:  seller was taker (market SELL hit the bid).
+ */
+export async function getCoindcxTrades(pair = "I-BTC_INR", limit = 500) {
+  const safeLimit = Math.min(500, Math.max(20, Number(limit) || 500));
+  const url = new URL(`${COINDCX_PUBLIC}/market_data/trade_history`);
+  url.searchParams.set("pair", pair);
+  url.searchParams.set("limit", String(safeLimit));
+
+  const res = await fetchWithTimeout(url.toString(), {
+    headers: { Accept: "application/json" }
+  }, 10000);
+
+  if (!res.ok) {
+    const err = new Error(`CoinDCX trade history HTTP ${res.status}`);
+    err.status = res.status;
+    throw err;
+  }
+
+  const raw = await res.json();
+  if (!Array.isArray(raw)) return [];
+
+  return raw
+    .map((t) => {
+      const price = Number(t.p);
+      const qty = Number(t.q);
+      const time = Number(t.T);
+      if (!Number.isFinite(price) || !Number.isFinite(qty) || !Number.isFinite(time) || price <= 0 || qty <= 0 || time <= 0) {
+        return null;
+      }
+      return {
+        price,
+        qty,
+        time,
+        side: t.m ? "SELL" : "BUY" // m=true => seller-initiated (hit bid), m=false => buyer-initiated (lifted ask)
+      };
+    })
+    .filter(Boolean)
+    .sort((a, b) => a.time - b.time);
+}
+
+/**
+ * Fetch REAL live order book depth from CoinDCX public API (up to 50 bid & 50 ask levels).
+ */
+export async function getCoindcxOrderbook(pair = "I-BTC_INR") {
+  const url = new URL(`${COINDCX_PUBLIC}/market_data/orderbook`);
+  url.searchParams.set("pair", pair);
+
+  const res = await fetchWithTimeout(url.toString(), {
+    headers: { Accept: "application/json" }
+  }, 10000);
+
+  if (!res.ok) {
+    const err = new Error(`CoinDCX orderbook HTTP ${res.status}`);
+    err.status = res.status;
+    throw err;
+  }
+
+  const raw = await res.json();
+  return raw && typeof raw === "object" ? raw : { bids: {}, asks: {} };
+}

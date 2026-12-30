@@ -67,10 +67,20 @@ function shortClockIST(isoOrMs) {
   });
 }
 
+function fmtVol(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return "—";
+  const abs = Math.abs(n);
+  if (abs >= 1000) return fmtCompact(n);
+  if (abs >= 1) return n.toFixed(2);
+  if (abs === 0) return "0";
+  return n.toFixed(4);
+}
+
 function fmtSignedCompact(n) {
   const v = Number(n);
   if (!Number.isFinite(v)) return "—";
-  return `${v > 0 ? "+" : ""}${fmtCompact(v)}`;
+  return `${v > 0 ? "+" : ""}${fmtVol(v)}`;
 }
 
 function drawDeltaCvdCanvas(canvas, bars) {
@@ -196,9 +206,9 @@ function drawDeltaCvdCanvas(canvas, bars) {
   c.fillStyle = "#94a3b8";
   c.font = "10.5px ui-monospace, SFMono-Regular, Menlo, monospace";
   c.textAlign = "right";
-  c.fillText(`+${fmtCompact(maxAbsDelta)}`, padL - 6, padT + 8);
+  c.fillText(`+${fmtVol(maxAbsDelta)}`, padL - 6, padT + 8);
   c.fillText("0", padL - 6, zeroY + 4);
-  c.fillText(`-${fmtCompact(maxAbsDelta)}`, padL - 6, padT + plotH - 2);
+  c.fillText(`-${fmtVol(maxAbsDelta)}`, padL - 6, padT + plotH - 2);
 
   // Right axis labels (CVD)
   c.fillStyle = "#60a5fa";
@@ -261,10 +271,10 @@ function renderFootprintHtml(footprint) {
           ? "of-fp-sell-imb"
           : "";
       return `
-        <td class="of-fp-cell ${imbCls}" title="Bid (Sell): ${fmtNum(cell.bid, 1)} | Ask (Buy): ${fmtNum(cell.ask, 1)}">
-          <span class="of-fp-bid">${esc(fmtCompact(cell.bid))}</span>
+        <td class="of-fp-cell ${imbCls}" title="Bid (Sell): ${fmtVol(cell.bid)} | Ask (Buy): ${fmtVol(cell.ask)}">
+          <span class="of-fp-bid">${esc(fmtVol(cell.bid))}</span>
           <span class="of-fp-sep">×</span>
-          <span class="of-fp-ask">${esc(fmtCompact(cell.ask))}</span>
+          <span class="of-fp-ask">${esc(fmtVol(cell.ask))}</span>
         </td>
       `;
     }).join("");
@@ -276,7 +286,7 @@ function renderFootprintHtml(footprint) {
           <div class="of-fp-profile"><span style="width:${rowWidth}%"></span></div>
         </td>
         ${cells}
-        <td class="of-fp-total mono">${esc(fmtCompact(row.total))}</td>
+        <td class="of-fp-total mono">${esc(fmtVol(row.total))}</td>
       </tr>
     `;
   }).join("");
@@ -299,7 +309,7 @@ function renderFootprintHtml(footprint) {
       <span><strong class="text-red">Bid</strong> × <strong class="text-green">Ask</strong></span>
       <span class="badge badge-green">Green = Buy Imbalance (≥2×)</span>
       <span class="badge badge-red">Red = Sell Imbalance (≥2×)</span>
-      <span class="badge badge-amber">POC = ${esc(fmtNum(footprint.pocPrice, 2))} (${esc(fmtCompact(footprint.pocVolume))})</span>
+      <span class="badge badge-amber">POC = ${esc(fmtNum(footprint.pocPrice, 2))} (${esc(fmtVol(footprint.pocVolume))})</span>
     </div>
   `;
 }
@@ -329,16 +339,16 @@ function renderMarketDepthHtml(depth) {
     const aPct = a ? Math.round((Number(a.qty) / maxQty) * 100) : 0;
     rows.push(`
       <tr>
-        <td class="mono text-muted">${b ? esc(b.orders) : "—"}</td>
+        <td class="mono text-muted">${b && b.orders > 0 ? esc(b.orders) : "—"}</td>
         <td class="mono of-depth-qty-cell">
-          ${b ? `<div class="of-depth-bar bid" style="width:${bPct}%"></div><span>${esc(fmtNum(b.qty, 0))}</span>` : "—"}
+          ${b ? `<div class="of-depth-bar bid" style="width:${bPct}%"></div><span>${esc(fmtVol(b.qty))}</span>` : "—"}
         </td>
         <td class="mono text-green">${b ? esc(fmtNum(b.price, 2)) : "—"}</td>
         <td class="mono text-red">${a ? esc(fmtNum(a.price, 2)) : "—"}</td>
         <td class="mono of-depth-qty-cell left">
-          ${a ? `<div class="of-depth-bar ask" style="width:${aPct}%"></div><span>${esc(fmtNum(a.qty, 0))}</span>` : "—"}
+          ${a ? `<div class="of-depth-bar ask" style="width:${aPct}%"></div><span>${esc(fmtVol(a.qty))}</span>` : "—"}
         </td>
-        <td class="mono text-muted">${a ? esc(a.orders) : "—"}</td>
+        <td class="mono text-muted">${a && a.orders > 0 ? esc(a.orders) : "—"}</td>
       </tr>
     `);
   }
@@ -358,8 +368,8 @@ function renderMarketDepthHtml(depth) {
         <div class="of-pressure-sell" style="width:${esc(depth.bookSellPct)}%"></div>
       </div>
       <div class="flex-between mt-8" style="font-size:12px">
-        <span class="text-green">Total Bid Qty: <strong>${esc(fmtCompact(depth.totalBuyQty))}</strong> (${esc(depth.bookBuyPct)}%)</span>
-        <span class="text-red">Total Ask Qty: <strong>${esc(fmtCompact(depth.totalSellQty))}</strong> (${esc(depth.bookSellPct)}%)</span>
+        <span class="text-green">Total Bid Qty: <strong>${esc(fmtVol(depth.totalBuyQty))}</strong> (${esc(depth.bookBuyPct)}%)</span>
+        <span class="text-red">Total Ask Qty: <strong>${esc(fmtVol(depth.totalSellQty))}</strong> (${esc(depth.bookSellPct)}%)</span>
       </div>
     </div>
     <div class="table-wrap">
@@ -421,12 +431,12 @@ export async function renderOrderFlowView(container, ctx, params = {}) {
         <div class="kpi-sub" id="ofKpiSignalSub">Loading...</div>
       </div>
       <div class="kpi-card">
-        <div class="kpi-label">Est. Session CVD</div>
+        <div class="kpi-label" id="ofKpiCvdLabel">Session CVD</div>
         <div class="kpi-value mono" id="ofKpiCvd">—</div>
         <div class="kpi-sub" id="ofKpiDeltaSub">Session Δ —</div>
       </div>
       <div class="kpi-card">
-        <div class="kpi-label">Buy / Sell Pressure (Est.)</div>
+        <div class="kpi-label" id="ofKpiPressureLabel">Buy / Sell Pressure</div>
         <div class="kpi-value mono" id="ofKpiPressure">—</div>
         <div class="of-pressure-bar mt-8">
           <div class="of-pressure-buy" id="ofPressureBuyBar" style="width:50%"></div>
@@ -446,7 +456,7 @@ export async function renderOrderFlowView(container, ctx, params = {}) {
           <div class="card-title" id="ofChartTitle">Delta Histogram &amp; Cumulative Volume Delta (CVD)</div>
           <div class="card-sub" id="ofSourceMeta">Waiting for data...</div>
         </div>
-        <span class="badge badge-muted" id="ofDataBadge">ESTIMATED FROM OHLCV</span>
+        <span class="badge badge-muted" id="ofDataBadge">CHECKING SOURCE</span>
       </div>
       <div class="of-canvas-wrap">
         <canvas id="ofDeltaCanvas" class="of-canvas"></canvas>
@@ -458,9 +468,9 @@ export async function renderOrderFlowView(container, ctx, params = {}) {
         <div class="card-header">
           <div>
             <div class="card-title">Footprint Matrix (Price Levels)</div>
-            <div class="card-sub">Latest 8 candles · Bid × Ask estimated split · POC highlighted</div>
+            <div class="card-sub" id="ofFpSub">Latest 8 candles · Bid × Ask · POC highlighted</div>
           </div>
-          <span class="badge badge-amber">ESTIMATED</span>
+          <span class="badge badge-muted" id="ofFpBadge">CHECKING</span>
         </div>
         <div id="ofFootprintBox"><div class="empty-state">Loading footprint...</div></div>
       </div>
@@ -492,8 +502,8 @@ export async function renderOrderFlowView(container, ctx, params = {}) {
               <th>Time</th>
               <th>Close</th>
               <th>Real Vol</th>
-              <th>Est. Buy</th>
-              <th>Est. Sell</th>
+              <th id="ofColBuy">Buy Vol</th>
+              <th id="ofColSell">Sell Vol</th>
               <th>Delta</th>
               <th>CVD</th>
               <th>Imb</th>
@@ -523,6 +533,48 @@ export async function renderOrderFlowView(container, ctx, params = {}) {
     const sum = data.summary || {};
     const meta = signalMeta(sum.signal);
     const depth = data.marketDepth || { available: false };
+    const isRealTrades = data.dataQuality?.orderFlowDelta === "REAL_EXCHANGE_TRADES";
+    const stats = data.tradeStats || null;
+
+    // Update honesty banner & labels dynamically based on REAL vs ESTIMATED source
+    const banner = container.querySelector("#ofHonestyBanner");
+    if (banner) {
+      if (isRealTrades && stats) {
+        banner.className = "banner banner-success mb-14";
+        banner.innerHTML = `
+          <strong>100% REAL-TIME EXCHANGE DATA:</strong>
+          Aggregated from <strong>${esc(stats.tradeCount)} actual executed CoinDCX trades</strong>
+          (last ${esc(stats.spanMinutes)} min) with real buyer/seller aggressor side
+          (<code>${esc(stats.buyTrades)}</code> market buys vs <code>${esc(stats.sellTrades)}</code> market sells)
+          and live <strong>order book depth</strong> (${esc(depth.levelsCaptured || 0)} levels). Zero estimation used.
+        `;
+      } else {
+        banner.className = "banner banner-warn mb-14";
+        banner.innerHTML = `
+          <strong>Data Transparency (NSE REST Mode):</strong>
+          <strong>REAL exchange data:</strong> OHLCV candle volume, active futures quotes, and Upstox 5-level market depth (when open).
+          <strong>Approximated:</strong> Upstox REST does not expose historical aggressor-stamped tick trades, so Delta / CVD / Footprint below are approximated from OHLCV candles (can be wrong during absorption!).
+          For true tick-by-tick NIFTY order flow, a persistent Upstox WebSocket V3 collector is required.
+        `;
+      }
+    }
+
+    setText("#ofKpiCvdLabel", isRealTrades ? "Real CVD (Trades)" : "Est. Session CVD");
+    setText("#ofKpiPressureLabel", isRealTrades ? "Real Taker Buy / Sell" : "Buy / Sell Pressure (Est.)");
+    setText("#ofColBuy", isRealTrades ? "Real Buy" : "Est. Buy");
+    setText("#ofColSell", isRealTrades ? "Real Sell" : "Est. Sell");
+    setText("#ofFpSub", isRealTrades ? "Actual executed Bid × Ask trades · POC highlighted" : "Latest 8 candles · OHLCV approx. Bid × Ask · POC highlighted");
+
+    const dataBadge = container.querySelector("#ofDataBadge");
+    if (dataBadge) {
+      dataBadge.textContent = isRealTrades ? "REAL EXCHANGE TRADES" : "OHLCV APPROX.";
+      dataBadge.className = `badge ${isRealTrades ? "badge-green" : "badge-amber"}`;
+    }
+    const fpBadge = container.querySelector("#ofFpBadge");
+    if (fpBadge) {
+      fpBadge.textContent = isRealTrades ? "REAL TRADES" : "OHLCV APPROX.";
+      fpBadge.className = `badge ${isRealTrades ? "badge-green" : "badge-amber"}`;
+    }
 
     // KPIs
     const sigEl = container.querySelector("#ofKpiSignal");
@@ -567,9 +619,11 @@ export async function renderOrderFlowView(container, ctx, params = {}) {
     // Source metadata
     const srcLabel = data.dataSource === "upstox_futures"
       ? `Active Futures: ${data.tradingSymbol}`
-      : data.dataSource === "coindcx"
-        ? `CoinDCX Spot: ${data.tradingSymbol}`
-        : `Upstox: ${data.tradingSymbol}`;
+      : data.dataSource === "coindcx_realtime_trades"
+        ? `CoinDCX Real-Time Trade Tape: ${data.tradingSymbol} (${stats?.tradeCount || 0} trades / ${stats?.spanMinutes || 0}m)`
+        : data.dataSource === "coindcx"
+          ? `CoinDCX Spot: ${data.tradingSymbol}`
+          : `Upstox: ${data.tradingSymbol}`;
     setText("#ofSourceMeta", `${srcLabel} · ${data.timeframe} · Session ${data.sessionDate || "—"}`);
 
     const depthBadge = container.querySelector("#ofDepthBadge");
@@ -600,9 +654,9 @@ export async function renderOrderFlowView(container, ctx, params = {}) {
             <tr>
               <td class="mono">${esc(fmtTimeIST(b.time))}</td>
               <td class="mono">${esc(fmtNum(b.close, 2))}</td>
-              <td class="mono">${esc(fmtCompact(b.volume))}</td>
-              <td class="mono text-green">${esc(fmtCompact(b.estBuyVol))}</td>
-              <td class="mono text-red">${esc(fmtCompact(b.estSellVol))}</td>
+              <td class="mono">${esc(fmtVol(b.volume))}</td>
+              <td class="mono text-green">${esc(fmtVol(b.estBuyVol))}</td>
+              <td class="mono text-red">${esc(fmtVol(b.estSellVol))}</td>
               <td class="mono ${dCls}">${esc(fmtSignedCompact(b.delta))}</td>
               <td class="mono ${cCls}">${esc(fmtSignedCompact(b.cvd))}</td>
               <td class="mono">${esc(fmtNum(b.imbalanceRatio, 2))}×</td>

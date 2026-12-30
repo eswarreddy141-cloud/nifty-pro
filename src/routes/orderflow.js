@@ -10,8 +10,17 @@ import {
   getUpstoxQuotes,
   resolveCurrentFuture
 } from "../providers/upstox.js";
-import { getCoindcxCandles } from "../providers/coindcx.js";
-import { computeOrderFlow, summarizeMarketDepth } from "../lib/orderflow.js";
+import {
+  getCoindcxCandles,
+  getCoindcxTrades,
+  getCoindcxOrderbook
+} from "../providers/coindcx.js";
+import {
+  computeOrderFlow,
+  computeRealTradeOrderFlow,
+  summarizeMarketDepth,
+  summarizeCoindcxOrderbook
+} from "../lib/orderflow.js";
 
 export async function handleOrderFlowRoutes(request, env, url) {
   if (url.pathname !== "/api/orderflow") return null;
@@ -34,13 +43,47 @@ export async function handleOrderFlowRoutes(request, env, url) {
     let quoteKey = market.quoteKey || null;
     let tradingSymbol = market.name;
     let dataSource = market.provider;
-    let candles = [];
     let marketDepth = { available: false };
+    let analysis = null;
+    let orderFlowMode = "ESTIMATED_FROM_OHLCV";
+    let depthMode = "UNAVAILABLE";
 
     if (market.provider === "coindcx") {
-      const cRes = await getCoindcxCandles(market.pair, tf.id, 120);
-      candles = cRes.candles;
-      dataSource = "coindcx";
+      // Collect 100% REAL executed trades (with aggressor maker/taker side)
+      // and 100% REAL live 50-level order book from CoinDCX public API.
+      const [trades, book] = await Promise.all([
+        getCoindcxTrades(market.pair, 500).catch(() => []),
+        getCoindcxOrderbook(market.pair).catch(() => null)
+      ]);
+      dataSource = "coindcx_realtime_trades";
+      marketDepth = summarizeCoindcxOrderbook(book);
+      depthMode = marketDepth.available ? "REAL_ORDERBOOK" : "UNAVAILABLE";
+
+      if (trades.length > 0) {
+        analysis = computeRealTradeOrderFlow(trades, {
+          intervalMs: tf.ms,
+          footprintBars,
+          priceLevels: levels,
+          imbalanceThreshold: 2.0
+        });
+        orderFlowMode = "REAL_EXCHANGE_TRADES";
+      } else {
+        // Fallback only if trade_history returned empty
+        const cRes = await getCoindcxCandles(market.pair, tf.id, 120);
+        if (!cRes.candles.length) {
+          return apiError("No trade or candle data available for order flow analysis", 503, {
+            market: market.id
+          }, request);
+        }
+        analysis = computeOrderFlow(cRes.candles.slice(-120), {
+          sessionType: market.sessionType,
+          footprintBars,
+          priceLevels: levels,
+          imbalanceThreshold: 2.0
+        });
+        orderFlowMode = "ESTIMATED_FROM_OHLCV";
+        dataSource = "coindcx";
+      }
     } else {
       // Prefer active futures contract for indices so we get REAL volume + 5-level book depth!
       if (market.supportsFutures) {
@@ -61,24 +104,26 @@ export async function handleOrderFlowRoutes(request, env, url) {
         getUpstoxCandles(env, instrumentKey, tf.id, { lookbackDays: Math.max(3, tf.lookbackDays) }),
         getUpstoxQuotes(env, instrumentKey).catch(() => ({}))
       ]);
-      candles = cRes.candles;
+      const candles = cRes.candles;
 
       const quoteObj = (quoteKey && qRes[quoteKey]) || Object.values(qRes || {})[0] || null;
       marketDepth = summarizeMarketDepth(quoteObj);
-    }
+      depthMode = marketDepth.available ? "REAL_EXCHANGE_DEPTH" : "UNAVAILABLE";
 
-    if (!candles.length) {
-      return apiError("No candle data available for order flow analysis", 503, {
-        market: market.id
-      }, request);
-    }
+      if (!candles.length) {
+        return apiError("No candle data available for order flow analysis", 503, {
+          market: market.id
+        }, request);
+      }
 
-    const analysis = computeOrderFlow(candles.slice(-120), {
-      sessionType: market.sessionType,
-      footprintBars,
-      priceLevels: levels,
-      imbalanceThreshold: 2.0
-    });
+      analysis = computeOrderFlow(candles.slice(-120), {
+        sessionType: market.sessionType,
+        footprintBars,
+        priceLevels: levels,
+        imbalanceThreshold: 2.0
+      });
+      orderFlowMode = "ESTIMATED_FROM_OHLCV";
+    }
 
     const trimmedBars = analysis.bars.slice(-maxBars);
 
@@ -93,18 +138,19 @@ export async function handleOrderFlowRoutes(request, env, url) {
       timeframe: tf.id,
       hasVolume: analysis.hasVolume,
       sessionDate: analysis.sessionDate,
+      tradeStats: analysis.tradeStats || null,
       dataQuality: {
         candles: "REAL_EXCHANGE_OHLCV",
-        orderFlowDelta: "ESTIMATED_FROM_OHLCV",
-        marketDepth: marketDepth.available ? "REAL_EXCHANGE_DEPTH" : "UNAVAILABLE"
+        orderFlowDelta: orderFlowMode,
+        marketDepth: depthMode
       },
       summary: analysis.summary,
       marketDepth,
       footprint: analysis.footprint,
       bars: trimmedBars
-    }, { cacheSeconds: 10, request });
+    }, { cacheSeconds: 8, request });
 
-    await putCache(cacheKey, res, 10);
+    await putCache(cacheKey, res, 8);
     return res;
   } catch (err) {
     return apiError(err.message, err.status === 429 ? 429 : 502, {
