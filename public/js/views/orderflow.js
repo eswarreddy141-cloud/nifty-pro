@@ -417,11 +417,10 @@ export async function renderOrderFlowView(container, ctx, params = {}) {
       </div>
     </div>
 
-    <div class="banner banner-info mb-14" id="ofHonestyBanner">
+    <div class="banner banner-info of-banner mb-14" id="ofHonestyBanner">
       <strong>Data Transparency:</strong>
       <strong>REAL exchange data</strong> — OHLCV candle volume, active futures quotes, and Upstox 5-level market depth (when open).
-      <strong>ESTIMATED metrics</strong> — Bid/Ask volume split, bar Delta, CVD, and Footprint imbalances are calculated from OHLCV geometry.
-      (True aggressor-stamped tick footprint requires a persistent WebSocket V3 feed.)
+      <strong>Crypto</strong> uses 100% real-time executed trades. <strong>NSE REST</strong> approximates Delta / CVD / Footprint unless connected to the cloud Upstox WebSocket V3 collector.
     </div>
 
     <div class="grid grid-4 mb-14" id="ofKpis">
@@ -533,14 +532,22 @@ export async function renderOrderFlowView(container, ctx, params = {}) {
     const sum = data.summary || {};
     const meta = signalMeta(sum.signal);
     const depth = data.marketDepth || { available: false };
-    const isRealTrades = data.dataQuality?.orderFlowDelta === "REAL_EXCHANGE_TRADES";
+    const isRealTrades = data.dataQuality?.orderFlowDelta === "REAL_EXCHANGE_TRADES"
+      || data.dataQuality?.orderFlowDelta === "UPSTOX_WS_V3_QUOTE_RULE";
+    const isWsTicks = data.dataQuality?.orderFlowDelta === "UPSTOX_WS_V3_QUOTE_RULE";
     const stats = data.tradeStats || null;
 
     // Update honesty banner & labels dynamically based on REAL vs ESTIMATED source
     const banner = container.querySelector("#ofHonestyBanner");
     if (banner) {
-      if (isRealTrades && stats) {
-        banner.className = "banner banner-success mb-14";
+      if (isWsTicks && stats) {
+        banner.className = "banner banner-safe of-banner mb-14";
+        banner.innerHTML = `
+          <strong>LIVE UPSTOX WEBSOCKET V3 TICKS:</strong>
+          Aggregated from <strong>${esc(stats.tradeCount)} live tick deltas</strong> via the cloud WebSocket V3 collector (Quote Rule vs live best Bid/Ask).
+        `;
+      } else if (isRealTrades && stats) {
+        banner.className = "banner banner-safe of-banner mb-14";
         banner.innerHTML = `
           <strong>100% REAL-TIME EXCHANGE DATA:</strong>
           Aggregated from <strong>${esc(stats.tradeCount)} actual executed CoinDCX trades</strong>
@@ -549,12 +556,11 @@ export async function renderOrderFlowView(container, ctx, params = {}) {
           and live <strong>order book depth</strong> (${esc(depth.levelsCaptured || 0)} levels). Zero estimation used.
         `;
       } else {
-        banner.className = "banner banner-warn mb-14";
+        banner.className = "banner banner-warn of-banner mb-14";
         banner.innerHTML = `
-          <strong>Data Transparency (NSE REST Mode):</strong>
-          <strong>REAL exchange data:</strong> OHLCV candle volume, active futures quotes, and Upstox 5-level market depth (when open).
-          <strong>Approximated:</strong> Upstox REST does not expose historical aggressor-stamped tick trades, so Delta / CVD / Footprint below are approximated from OHLCV candles (can be wrong during absorption!).
-          For true tick-by-tick NIFTY order flow, a persistent Upstox WebSocket V3 collector is required.
+          <strong>NSE REST Mode (Live Collector Not Connected Yet):</strong>
+          <strong>REAL exchange data:</strong> OHLCV candle volume, active futures quotes, and Upstox 5-level market depth (when open).<br>
+          <strong>Approximated:</strong> Upstox REST does not expose historical aggressor-stamped ticks, so Delta / CVD / Footprint below are approximated from candles (can be wrong during absorption). Deploy <code>Dockerfile.collector</code> to a cloud host and link <code>ORDERFLOW_COLLECTOR_URL</code> to switch this view to live WebSocket V3 ticks.
         `;
       }
     }

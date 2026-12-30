@@ -594,10 +594,16 @@ tr:hover td {
   margin-bottom: 14px;
   border: 1px solid;
 }
-.banner-safe {
+.banner-safe,
+.banner-success {
   background: rgba(34, 197, 94, 0.1);
   border-color: rgba(34, 197, 94, 0.35);
   color: #bbf7d0;
+}
+.banner-info {
+  background: rgba(59, 130, 246, 0.1);
+  border-color: rgba(59, 130, 246, 0.35);
+  color: #bfdbfe;
 }
 .banner-warn {
   background: rgba(245, 158, 11, 0.1);
@@ -608,6 +614,11 @@ tr:hover td {
   background: rgba(239, 68, 68, 0.12);
   border-color: rgba(239, 68, 68, 0.45);
   color: #fecaca;
+}
+.of-banner {
+  display: block;
+  font-size: 12.5px;
+  line-height: 1.55;
 }
 
 /* ---- Tabs ---- */

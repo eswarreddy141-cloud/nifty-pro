@@ -409,7 +409,9 @@ export async function renderDashboard(container, ctx, params = {}) {
       );
       if (!ctx.isActive()) return;
 
-      const isRealTrades = data?.dataQuality?.orderFlowDelta === "REAL_EXCHANGE_TRADES";
+      const isRealTrades = data?.dataQuality?.orderFlowDelta === "REAL_EXCHANGE_TRADES"
+        || data?.dataQuality?.orderFlowDelta === "UPSTOX_WS_V3_QUOTE_RULE";
+      const isWsTicks = data?.dataQuality?.orderFlowDelta === "UPSTOX_WS_V3_QUOTE_RULE";
       const depth = data?.marketDepth || { available: false };
       const sum = data?.summary || {};
       const stats = data?.tradeStats || null;
@@ -420,11 +422,14 @@ export async function renderDashboard(container, ctx, params = {}) {
         const sellPct = Number(stats.sellPct || 50);
         const dCls = stats.delta > 0 ? "text-green" : stats.delta < 0 ? "text-red" : "";
         badge.className = `badge ${buyPct >= 54 ? "badge-green" : sellPct >= 54 ? "badge-red" : "badge-amber"}`;
-        badge.textContent = `● REAL TRADES · ${sigText}`;
+        badge.textContent = isWsTicks ? `● LIVE WS TICKS · ${sigText}` : `● REAL TRADES · ${sigText}`;
 
         const bookLine = depth.available
-          ? `<span>Order Book: <strong class="text-green">${esc(depth.bookBuyPct)}% Bid</strong> / <strong class="text-red">${esc(depth.bookSellPct)}% Ask</strong> (${esc(depth.levelsCaptured || 10)} levels · Spread ${depth.spread !== null ? esc(fmtInr(depth.spread)) : "—"})</span>`
+          ? `<span>Order Book: <strong class="text-green">${esc(depth.bookBuyPct)}% Bid</strong> / <strong class="text-red">${esc(depth.bookSellPct)}% Ask</strong> (${esc(depth.levelsCaptured || 5)} levels · Spread ${depth.spread !== null ? esc(fmtInr(depth.spread)) : "—"})</span>`
           : `<span class="text-muted">Order Book: Unavailable</span>`;
+
+        const tradeLabelBuy = stats.buyTrades != null ? ` (${esc(stats.buyTrades)} trades · ${esc(fmtFlowQty(stats.buyVol))})` : ` (${esc(fmtFlowQty(stats.buyVol))})`;
+        const tradeLabelSell = stats.sellTrades != null ? ` (${esc(stats.sellTrades)} trades · ${esc(fmtFlowQty(stats.sellVol))})` : ` (${esc(fmtFlowQty(stats.sellVol))})`;
 
         body.innerHTML = `
           <div class="of-pressure-bar">
@@ -432,10 +437,10 @@ export async function renderDashboard(container, ctx, params = {}) {
             <div class="of-pressure-sell" style="width:${esc(sellPct)}%"></div>
           </div>
           <div class="sd-of-metrics">
-            <span>Taker Buy: <strong class="text-green">${esc(buyPct)}%</strong> (${esc(stats.buyTrades)} trades · ${esc(fmtFlowQty(stats.buyVol))})</span>
-            <span>Taker Sell: <strong class="text-red">${esc(sellPct)}%</strong> (${esc(stats.sellTrades)} trades · ${esc(fmtFlowQty(stats.sellVol))})</span>
+            <span>Taker Buy: <strong class="text-green">${esc(buyPct)}%</strong>${tradeLabelBuy}</span>
+            <span>Taker Sell: <strong class="text-red">${esc(sellPct)}%</strong>${tradeLabelSell}</span>
             <span>Real Δ: <strong class="${dCls} mono">${esc(fmtSignedFlow(stats.delta))}</strong></span>
-            <span>${esc(stats.tradeCount)} real trades · last ${esc(stats.spanMinutes)}m</span>
+            <span>${esc(stats.tradeCount)} ${isWsTicks ? "WS ticks" : "real trades"} · last ${esc(stats.spanMinutes)}m</span>
           </div>
           <div class="sd-of-subline">${bookLine}</div>
         `;

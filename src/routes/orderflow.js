@@ -85,6 +85,114 @@ export async function handleOrderFlowRoutes(request, env, url) {
         dataSource = "coindcx";
       }
     } else {
+      // 1. If a live Upstox WebSocket V3 collector is configured (ORDERFLOW_COLLECTOR_URL),
+      //    read real tick-by-tick Quote Rule order flow directly from it.
+      const collectorBase = String(env.ORDERFLOW_COLLECTOR_URL || "").trim().replace(/\/+$/, "");
+      if (collectorBase && market.supportsFutures) {
+        try {
+          const tfMin = Math.max(1, Math.round(tf.ms / 60_000));
+          const colQuery = market.futuresQuery || market.id;
+          const colUrl = `${collectorBase}/summary?market=${encodeURIComponent(colQuery)}&minutes=240&tf=${tfMin}`;
+          const colRes = await fetch(colUrl, { signal: AbortSignal.timeout(3500) });
+          if (colRes.ok) {
+            const col = await colRes.json();
+            if (col?.ok && Number(col.tickCount) > 0 && Array.isArray(col.bars) && col.bars.length > 0) {
+              const snap = col.snapshot || {};
+              const barsOut = col.bars.map((b) => {
+                const vol = Number(b.volume) || 0;
+                const buy = Number(b.buyVol) || 0;
+                const sell = Number(b.sellVol) || 0;
+                const imb = sell > 0 ? Math.min(9.99, buy / sell) : (buy > 0 ? 9.99 : 1);
+                const sig = imb >= 2 && b.close >= b.open ? "STRONG_BUY"
+                  : imb <= 0.5 && b.close <= b.open ? "STRONG_SELL"
+                  : b.delta > 0 ? "BUY" : b.delta < 0 ? "SELL" : "NEUTRAL";
+                return {
+                  time: b.time,
+                  open: b.open,
+                  high: b.high,
+                  low: b.low,
+                  close: b.close,
+                  volume: vol,
+                  estBuyVol: buy,
+                  estSellVol: sell,
+                  delta: Number(b.delta) || 0,
+                  cvd: Number(b.cvd) || 0,
+                  pressurePct: vol > 0 ? Math.round((buy / vol) * 1000) / 10 : 50,
+                  imbalanceRatio: Math.round(imb * 100) / 100,
+                  tradeCount: b.tradeCount || 0,
+                  inCurrentSession: true,
+                  signal: sig
+                };
+              });
+              const totalBook = Number(snap.tbq || 0) + Number(snap.tsq || 0);
+              const bookBuyPct = totalBook > 0 ? Math.round((Number(snap.tbq) / totalBook) * 1000) / 10 : 50;
+              const colDepth = totalBook > 0 ? {
+                available: true,
+                totalBuyQty: Number(snap.tbq || 0),
+                totalSellQty: Number(snap.tsq || 0),
+                bookBuyPct,
+                bookSellPct: Math.round((100 - bookBuyPct) * 10) / 10,
+                bookBias: bookBuyPct >= 62 ? "STRONG_BID_BOOK" : bookBuyPct >= 54 ? "BID_HEAVY" : bookBuyPct <= 38 ? "STRONG_ASK_BOOK" : bookBuyPct <= 46 ? "ASK_HEAVY" : "BALANCED",
+                bestBid: snap.bestBid || null,
+                bestAsk: snap.bestAsk || null,
+                spread: snap.bestBid && snap.bestAsk ? Math.round((snap.bestAsk - snap.bestBid) * 100) / 100 : null,
+                bids: [],
+                asks: []
+              } : { available: false };
+
+              const colResOut = json({
+                connected: true,
+                market: market.id,
+                name: market.name,
+                tradingSymbol: col.symbol || market.name,
+                provider: market.provider,
+                dataSource: "upstox_ws_v3",
+                instrument: col.instrumentKey || instrumentKey,
+                timeframe: tf.id,
+                hasVolume: true,
+                sessionDate: new Date(snap.ts || Date.now()).toISOString().slice(0, 10),
+                tradeStats: {
+                  tradeCount: col.tickCount,
+                  buyTrades: null,
+                  sellTrades: null,
+                  buyVol: col.buyVol,
+                  sellVol: col.sellVol,
+                  delta: col.delta,
+                  buyPct: col.buyPct,
+                  sellPct: col.sellPct,
+                  spanMinutes: 240
+                },
+                dataQuality: {
+                  candles: "REAL_EXCHANGE_OHLCV",
+                  orderFlowDelta: "UPSTOX_WS_V3_QUOTE_RULE",
+                  marketDepth: colDepth.available ? "REAL_EXCHANGE_DEPTH" : "UNAVAILABLE"
+                },
+                summary: {
+                  signal: col.buyPct >= 58 ? "STRONG_BUY_FLOW" : col.sellPct >= 58 ? "STRONG_SELL_FLOW" : col.buyPct >= 52 ? "BUY_PRESSURE" : col.sellPct >= 52 ? "SELL_PRESSURE" : "NEUTRAL",
+                  buyPressurePct: col.buyPct,
+                  sellPressurePct: col.sellPct,
+                  sessionBuyVol: col.buyVol,
+                  sessionSellVol: col.sellVol,
+                  sessionDelta: col.delta,
+                  cvd: col.delta,
+                  strongBuyBars: barsOut.filter((b) => b.signal === "STRONG_BUY").length,
+                  strongSellBars: barsOut.filter((b) => b.signal === "STRONG_SELL").length,
+                  latestImbalance: barsOut[barsOut.length - 1]?.imbalanceRatio ?? 1,
+                  absorptionDetected: false
+                },
+                marketDepth: colDepth,
+                footprint: null,
+                bars: barsOut.slice(-maxBars)
+              }, { cacheSeconds: 5, request });
+              await putCache(cacheKey, colResOut, 5);
+              return colResOut;
+            }
+          }
+        } catch {
+          // Collector unreachable or asleep — fall back safely to Upstox REST below
+        }
+      }
+
       // Prefer active futures contract for indices so we get REAL volume + 5-level book depth!
       if (market.supportsFutures) {
         try {
