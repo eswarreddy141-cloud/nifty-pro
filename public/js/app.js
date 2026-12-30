@@ -2,7 +2,7 @@
 // NIFTY SMART PRO v2.0 - SPA Router, Store & Global Shell
 // ============================================================
 
-import { apiFetch, fmtInr, showToast } from "./api.js";
+import { apiFetch, fmtInr, showToast, setServerHasDb } from "./api.js";
 import { renderDashboard } from "./views/dashboard.js";
 import { renderChartView } from "./views/chart.js";
 import { renderOptionsView } from "./views/options.js";
@@ -188,6 +188,7 @@ async function bootstrap() {
       apiFetch("/health")
     ]);
     state.markets = mRes.markets || [];
+    setServerHasDb(hRes?.capabilities?.d1Configured === true);
     const statusEl = document.getElementById("marketStatusBadge");
     if (hRes.indianMarketOpen) {
       statusEl.textContent = "● NSE OPEN";

@@ -2,7 +2,18 @@
 // API Client Wrapper & Formatters
 // ============================================================
 
+import { isLocalHandledPath, handleLocalRequest } from "./local-store.js";
+
 const TOKEN_KEY = "nsp_admin_key";
+let serverHasDb = null; // null = unknown, true = D1/SQLite present, false = browser localStorage fallback
+
+export function setServerHasDb(flag) {
+  serverHasDb = Boolean(flag);
+}
+
+export function getServerHasDb() {
+  return serverHasDb;
+}
 
 export function getAdminKey() {
   try {
@@ -26,6 +37,11 @@ export function hasAdminKey() {
 }
 
 export async function apiFetch(path, options = {}) {
+  // Automatically use browser localStorage store when server has no D1 DB (e.g. Vercel)
+  if (serverHasDb === false && isLocalHandledPath(path)) {
+    return await handleLocalRequest(path, options);
+  }
+
   const headers = {
     Accept: "application/json",
     ...(options.headers || {})
@@ -49,6 +65,15 @@ export async function apiFetch(path, options = {}) {
   }
 
   if (!res.ok) {
+    // Graceful one-time fallback if server explicitly says D1 binding is missing
+    if (
+      typeof data?.error === "string" &&
+      data.error.toLowerCase().includes("d1") &&
+      isLocalHandledPath(path)
+    ) {
+      serverHasDb = false;
+      return await handleLocalRequest(path, options);
+    }
     const err = new Error(data?.error || `Request failed (${res.status})`);
     err.status = res.status;
     err.data = data;
