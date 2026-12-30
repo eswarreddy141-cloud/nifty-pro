@@ -8,6 +8,7 @@ import { handleSystemRoutes } from "./routes/system.js";
 import { handleMarketRoutes } from "./routes/market.js";
 import { handleOptionRoutes } from "./routes/options.js";
 import { handleScannerRoutes } from "./routes/scanner.js";
+import { handleOrderFlowRoutes } from "./routes/orderflow.js";
 import { handlePaperRoutes, evaluateOpenPaperTrades } from "./routes/paper.js";
 import { handleBacktestRoutes } from "./routes/backtest.js";
 import { handleAlertRoutes, evaluateAlertRules } from "./routes/alerts.js";
@@ -34,6 +35,7 @@ export default {
         handleMarketRoutes,
         handleOptionRoutes,
         handleScannerRoutes,
+        handleOrderFlowRoutes,
         handlePaperRoutes,
         handleBacktestRoutes,
         handleAlertRoutes,

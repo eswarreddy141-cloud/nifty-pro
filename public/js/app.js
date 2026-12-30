@@ -5,6 +5,7 @@
 import { apiFetch, fmtInr, showToast, setServerHasDb } from "./api.js";
 import { renderDashboard } from "./views/dashboard.js";
 import { renderChartView } from "./views/chart.js";
+import { renderOrderFlowView } from "./views/orderflow.js";
 import { renderOptionsView } from "./views/options.js";
 import { renderScannerView } from "./views/scanner.js";
 import { renderPaperView } from "./views/paper.js";
@@ -15,6 +16,7 @@ import { renderAlertsView } from "./views/alerts.js";
 const VIEWS = {
   dashboard: renderDashboard,
   chart: renderChartView,
+  orderflow: renderOrderFlowView,
   options: renderOptionsView,
   scanner: renderScannerView,
   paper: renderPaperView,
@@ -90,7 +92,7 @@ async function navigate(viewName, params = {}) {
 
   document.querySelectorAll("#mobileNav .mobile-nav-item").forEach((item) => {
     if (item.dataset.view === "more") {
-      const moreViews = ["scanner", "backtest", "live", "alerts"];
+      const moreViews = ["orderflow", "scanner", "backtest", "live", "alerts"];
       item.classList.toggle("active", moreViews.includes(target));
     } else {
       item.classList.toggle("active", item.dataset.view === target);
